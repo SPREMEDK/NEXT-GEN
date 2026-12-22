@@ -2,6 +2,8 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
+<link rel="preconnect" href="https://cdnjs.cloudflare.com">
+<link rel="preconnect" href="https://unpkg.com">
 <title>NEXT GEN</title>
 <meta name="claude:search" content="Protótipo 3D de futebol para celular que roda no navegador. Você controla um atleta com joystick virtual, dribla, passa e chuta uma bola com física simples em um campo com dois gols. Visual estilizado, câmera em terceira pessoa. Parecido com jogos de futebol arcade como Rematch.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -5598,7 +5600,6 @@ window.NG_SERVER = 'wss://next-gen-52de.onrender.com';
             g.position.y += (ps ? .06 : .12) * Math.sin((p - .25) / .45 * Math.PI);
         // PACK de chute e passe (ajustes somados e desfeitos no quadro seguinte)
         a.kkO = [];
-        kickStyle(a, g, p, ps, ch);
         const add = (j, k, v) => { j[k] += v; a.kkO.push([j, k, v]); };
         const hit = Math.sin(aCl(p / .65) * Math.PI), end = Math.sin(aCl((p - .35) / .65) * Math.PI), back = Math.sin(aCl(p / .3) * Math.PI);
         if (ps) { // passe: pé de lado (parte interna), tronco sobre a bola e braços soltos
@@ -5834,67 +5835,13 @@ window.NG_SERVER = 'wss://next-gen-52de.onrender.com';
             up(Math.max(0, Math.sin(t * 9)) * .22 * win);
         }
     }
-    // ---------- TÉCNICAS: chutes e domínios variados ----------
-    function tcAdd(list, j, k, v) { j[k] += v; list.push([j, k, v]); }
-    function kickStyle(a, g, p, ps, chip) {
-        if (a.lp === undefined || p < a.lp) { // novo chute: escolhe o gesto
-            const v = Math.hypot(B.vx, B.vz), fx = Math.cos(g.rotation.y), fz = -Math.sin(g.rotation.y);
-            const turn = v > 1 ? (B.vx * fx + B.vz * fz) / v : 1;
-            a.sty = chip ? '' : B.y > 1.15 ? 'bike' : B.y > .55 ? 'volley' : ps ? (turn < .75 ? 'out' : 'in') : v > 20.5 ? 'power' : v < 18.5 && Math.random() < .3 ? 'toe' : 'placed';
-            a.amp = .85 + Math.random() * .3;
-        }
-        a.lp = p;
-        const e = Math.sin(Math.min(1, p) * Math.PI) * a.amp, s = Math.sign(a.legs[1].position.z) || 1, add = (j, k, v) => tcAdd(a.kkO, j, k, v * e);
-        const L = a.legs[1], K = a.knees[1], F = a.ankles[1], T = a.torso, A0 = a.arms[0], A1 = a.arms[1];
-        if (a.sty === 'bike') { // meia-bicicleta: corpo deitado, tesoura no ar
-            add(T.rotation, 'z', .85); add(L.rotation, 'z', 1.1); add(a.legs[0].rotation, 'z', .7); add(a.knees[0].rotation, 'z', -.9);
-            add(A0.rotation, 'x', -.7); add(A1.rotation, 'x', .7); add(g.position, 'y', .45);
-        } else if (a.sty === 'volley') { // voleio: perna alta e aberta, tronco deitado de lado
-            add(L.rotation, 'x', -s * .75); add(L.rotation, 'z', .35); add(T.rotation, 'x', s * .3); add(K.rotation, 'z', -.3); add(g.position, 'y', .1);
-        } else if (a.sty === 'power') { // forte: tronco sobre a bola, finalização longa
-            add(T.rotation, 'z', -.16); add(L.rotation, 'z', .28); add(A0.rotation, 'x', -.3); add(g.position, 'y', .07);
-        } else if (a.sty === 'placed') { // colocado: parte interna do pé e quadril aberto
-            add(L.rotation, 'y', s * -.55); add(T.rotation, 'y', s * .22); add(L.rotation, 'x', s * .15);
-        } else if (a.sty === 'toe') { // bico: perna esticada, ponta à frente
-            add(K.rotation, 'z', .35); add(F.rotation, 'z', -.55); add(L.rotation, 'z', -.3);
-        } else if (a.sty === 'in') { add(L.rotation, 'y', s * -.7); add(K.rotation, 'z', -.15); }
-        else if (a.sty === 'out') { add(L.rotation, 'y', s * .5); add(L.rotation, 'x', -s * .28); add(T.rotation, 'y', -s * .15); }
-    }
-    function touchAnim(g, sp, dt) {
-        const u = g.userData, a = u.a;
-        if (!a || !g.visible || dt <= 0) return;
-        const dx = B.x - g.position.x, dz = B.z - g.position.z, d = Math.hypot(dx, dz), busy = a.gk || u.kk > 0 || u.slide > 0 || u.fl || u.stm > 0 || u.cel > 0;
-        // bola chegando: inicia o domínio
-        if (!busy && !(a.tr > 0) && d < 1.35 && a.pd >= 1.35 && B.y < 2 && Math.hypot(B.vx, B.vz) > 3.5) {
-            const ry = g.rotation.y, s = Math.sign(a.legs[1].position.z) || 1, lat = (dx * Math.sin(ry) + dz * Math.cos(ry)) * s;
-            a.trk = B.y > .95 ? 'chest' : B.y > .45 ? 'thigh' : sp > 3 ? 'orient' : lat > .3 ? 'out' : 'in';
-            a.tr = a.trD = .28 + Math.random() * .12;
-        }
-        a.pd = d;
-        const v = a.ps === undefined ? sp : a.ps;
-        a.ps = v + (sp - v) * Math.min(1, dt * 5);
-        if (!busy) tcAdd(a.tcO, a.torso.rotation, 'z', Math.max(-.14, Math.min(.12, (a.ps - sp) * .06))); // inclina ao arrancar e frear
-        if (!(a.tr > 0)) return;
-        a.tr -= dt;
-        if (busy) return;
-        const e = Math.sin(Math.max(0, 1 - a.tr / a.trD) * Math.PI), s = Math.sign(a.legs[1].position.z) || 1, add = (j, k, x) => tcAdd(a.tcO, j, k, x * e);
-        const L = a.legs[1], K = a.knees[1], T = a.torso, A0 = a.arms[0], A1 = a.arms[1];
-        add(A0.rotation, 'x', -.45); add(A1.rotation, 'x', .45);
-        if (a.trk === 'chest') { add(T.rotation, 'z', .42); add(a.head.rotation, 'z', -.25); add(A0.rotation, 'x', -.4); add(A1.rotation, 'x', .4); add(a.knees[0].rotation, 'z', -.35); add(K.rotation, 'z', -.35); }
-        else if (a.trk === 'thigh') { add(L.rotation, 'z', 1.15); add(K.rotation, 'z', -1.35); add(T.rotation, 'z', .08); }
-        else if (a.trk === 'in') { add(L.rotation, 'z', .35); add(L.rotation, 'y', s * -.95); add(K.rotation, 'z', -.4); }
-        else if (a.trk === 'out') { add(L.rotation, 'x', -s * .45); add(L.rotation, 'y', s * .5); add(K.rotation, 'z', -.4); }
-        else { add(T.rotation, 'y', s * .38); add(L.rotation, 'z', .45); add(L.rotation, 'y', s * -.6); add(T.rotation, 'z', -.1); }
-    }
     function anim(g, sp, dt, lk) {
-        const tu = g.userData.a;
-        if (tu) { if (tu.tcO) for (const [j, k, v] of tu.tcO) j[k] -= v; tu.tcO = []; }
         const o = g.userData.a;
         if (o && o.kkO) { for (const [j, k, v] of o.kkO) j[k] -= v; o.kkO = null; }
         if (o && o.stO) { for (const [j, k, v] of o.stO) j[k] -= v; o.stO = null; }
         animRaw(g, sp, dt, lk);
         const u = g.userData.a;
-        if (u) { stance(g, sp, dt); if (u.stO) animPack(g, sp, dt); touchAnim(g, sp, dt); }
+        if (u) { stance(g, sp, dt); if (u.stO) animPack(g, sp, dt); }
         if (u) for (const L of [u.legs, u.knees, u.ankles]) for (const j of L) { const r = j.rotation; if (r.x !== r.x) r.x = 0; if (r.y !== r.y) r.y = 0; if (r.z !== r.z) r.z = 0; }
     }
     function animRaw(g, sp, dt, lk) {
@@ -5905,38 +5852,10 @@ window.NG_SERVER = 'wss://next-gen-52de.onrender.com';
         }
         animPose(g, sp, dt, lk);
         poseFade(g, dt);
-        footIK(g, dt);
+        ballFootIK();
     }
     // o pé da vez vai até a bola (cinemática inversa de quadril + joelho)
     const ikV = new THREE.Vector3();
-    function footIK(g, dt) {
-        const a = g.userData.a;
-        if (!a || !g.visible)
-            return;
-        const want = a.ikw || 0, leg = a.ikf, sw = a.ik || (a.ik = [0, 0]);
-        a.ikw = 0;
-        for (let f = 0; f < 2; f++) {
-            sw[f] += ((f === leg ? want : 0) - sw[f]) * (1 - Math.exp(-30 * dt));
-            if (sw[f] > .01)
-                solveLeg(g, a, f, sw[f]);
-        }
-    }
-    function solveLeg(g, a, f, w) {
-        const hip = a.legs[f], knee = a.knees[f], ank = a.ankles[f];
-        g.updateMatrixWorld(true);
-        const b = g.worldToLocal(ikV.copy(bm.position));
-        const tx = Math.max(.1, b.x - BR - .12) - hip.position.x, ty = Math.min(-.3, b.y - .06 - hip.position.y), tz = Math.max(-.3, Math.min(.3, b.z - hip.position.z));
-        const L1 = -knee.position.y, L2 = -ank.position.y, py = Math.hypot(ty, tz);
-        const d = Math.max(Math.abs(L1 - L2) + .05, Math.min(L1 + L2 - .004, Math.hypot(tx, py)));
-        const a1 = Math.acos(Math.max(-1, Math.min(1, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d))));
-        const a2 = Math.acos(Math.max(-1, Math.min(1, (L1 * L1 + L2 * L2 - d * d) / (2 * L1 * L2))));
-        const hz = Math.atan2(tx, py) + a1, kz = a2 - Math.PI;
-        const to = (r, k, v) => adP(g, r, k, (v - r[k]) * w);
-        to(hip.rotation, 'z', hz);
-        to(hip.rotation, 'x', Math.atan2(-tz, -ty));
-        to(knee.rotation, 'z', kz);
-        to(ank.rotation, 'z', Math.max(-.9, Math.min(.6, -.1 - hz - kz)));
-    }
     // mistura a pose anterior com a nova sempre que a ação muda
     function poseFade(g, dt) {
         const u = g.userData, a = u.a;
@@ -7609,6 +7528,7 @@ window.NG_SERVER = 'wss://next-gen-52de.onrender.com';
         if (bw)
             botWait -= dt;
         bots.forEach(o => { o.bd = Math.hypot(B.x - o.x, B.z - o.z); });
+        bots.forEach(o => { if (!Number.isFinite(o.x + o.z + o.vx + o.vz)) { o.x = o.hx; o.z = o.hz; o.vx = o.vz = 0; o.px = undefined; } });
         teamThink();
         bots.forEach(o => {
             if (o.stun > 0) {
@@ -8827,7 +8747,7 @@ window.NG_SERVER = 'wss://next-gen-52de.onrender.com';
     } P.vx = tkD[0] * TUNE.tkSpeed; P.vz = tkD[1] * TUNE.tkSpeed; chg = null; if (navigator.vibrate)
         buzz(25); }
     let tkPid = null, tkY0 = 0, tkDone = false;
-    function tkArrow(dy) { tkA.querySelector('.U').classList.toggle('f', dy < -12); tkA.querySelector('.D').classList.toggle('f', dy > 12); }
+    
     bT.addEventListener('pointerdown', e => { e.preventDefault(); tackle(); });
     bJ.addEventListener('pointerdown', e => { e.preventDefault(); headJump(); });
     bBt.addEventListener('pointerdown', e => { e.preventDefault(); poke(); });
