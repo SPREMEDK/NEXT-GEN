@@ -4040,129 +4040,148 @@ body.gkm #shoot,body.gkm #pass{box-shadow:0 0 0 3px #7dffb0,0 6px 18px rgba(0,0,
 <button class="btn" id="pass">Passe</button><button class="btn abtn" id="a1"></button><button class="btn abtn" id="a2"></button><button class="btn" id="sw" style="display:none">Trocar</button><button class="btn" id="tk">Carrinho</button><button class="btn" id="jp">Pulo</button><button class="btn" id="bt">Bote</button><button class="btn" id="spr">Correr</button><button class="btn" id="flow">FLOW</button><button class="btn" id="sp"></button><button class="btn" id="sp2"></button><button class="btn dbtn" id="dr1"></button><button class="btn dbtn" id="dr2"></button><div id="hb"><div id="stb"><i id="stf"></i></div><div id="flb"><i id="flf"></i></div></div><button class="btn" id="drib"><b>DRIBLE</b><span id="drr"></span><span id="dln"></span><span id="drp"></span><span id="dk"></span><span id="dnm"></span><span id="dtk"><u></u><u></u><u></u><u></u><u></u></span><i class="U"></i><i class="D"></i><i class="L"></i><i class="R"></i></button><button class="btn" id="shoot">Chutar</button><div id="tkarr"><i class="U">▲</i><i class="D">▼</i></div><div id="psarr"><i class="U">▲</i><i class="D">▼</i><i class="L">◀</i><i class="R">▶</i></div><div id="sharr" data-lv="1"><i class="U">▲</i><i class="D">▼</i><i class="L">◀</i><i class="R">▶</i><b class="lvb">● MÉDIO</b></div>
 <div id="help">PC: clique na tela p/ capturar o mouse · WASD move · botão esquerdo chuta · direito passa · Shift corre · P pausa</div>
 <script type="text/plain" id="ngsrv-js">
-// NEXT GEN — servidor de salas.
-// Só retransmite mensagens entre o anfitrião e o convidado de cada sala; a partida roda no aparelho do anfitrião.
+// NEXT GEN — servidor de salas (protocolo v1 e v2).
+// Só retransmite mensagens dentro de cada sala; a partida roda no aparelho do anfitrião.
 const http = require('http');
+const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 8080;
-const MAX_ROOMS = 500;
+const MAX_PLAYERS = Number(process.env.MAX_PLAYERS) || 50;
 const CODE = /^[A-Z0-9]{4,8}$/;
-const rooms = new Map(); // código -> { code, host, guest }
+const rooms = new Map(); // código -> { code, v, max, host, guests: Map(slot -> membro) }
+
+// jogadores = vagas ocupadas, incluindo as reservadas para reconexão
+const players = () => { let n = 0; rooms.forEach(r => { n += 1 + r.guests.size; }); return n; };
 
 const server = http.createServer((req, res) => {
   if (req.url === '/' || req.url === '/health') {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'access-control-allow-origin': '*' });
-    res.end('NEXT GEN server ok - salas: ' + rooms.size);
-  } else {
-    res.writeHead(404);
-    res.end();
-  }
+    res.end('NEXT GEN server ok - salas: ' + rooms.size + ' - jogadores: ' + players() + '/' + MAX_PLAYERS);
+  } else { res.writeHead(404); res.end(); }
 });
-
 const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 });
 
-function send(ws, o) {
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify(o));
+const send = (ws, o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+const member = (ws, id, slot) => ({ ws, id, slot, token: crypto.randomBytes(12).toString('hex'), timer: null });
+
+function attach(ws, r, m) {
+  clearTimeout(m.timer);
+  if (m.ws && m.ws !== ws) { m.ws.room = null; m.ws.close(); }
+  m.ws = ws; ws.room = r; ws.me = m;
+  send(ws, { t: 'ok', slot: m.slot, token: m.token });
+}
+function closeRoom(r) {
+  if (rooms.get(r.code) !== r) return;
+  rooms.delete(r.code);
+  [r.host, ...r.guests.values()].forEach(m => {
+    clearTimeout(m.timer);
+    if (m !== r.host && m.ws) { send(m.ws, { t: 'left' }); m.ws.room = null; }
+  });
+}
+function freeGuest(r, m) {
+  clearTimeout(m.timer);
+  r.guests.delete(m.slot);
+}
+// bye = saiu de propósito (libera na hora); senão a vaga fica reservada
+function leave(ws, bye) {
+  const r = ws.room, m = ws.me;
+  if (!r || m.ws !== ws) return;
+  ws.room = null; m.ws = null;
+  if (m === r.host) {
+    if (bye) return closeRoom(r);
+    r.guests.forEach(g => {
+      if (r.v === 2) return send(g.ws, { t: 'host-lost' });
+      if (g.ws) { send(g.ws, { t: 'left' }); g.ws.room = null; } // cliente antigo reconecta sozinho
+      freeGuest(r, g);
+    });
+    m.timer = setTimeout(() => closeRoom(r), 90000);
+  } else {
+    send(r.host.ws, { t: 'left', slot: m.slot });
+    if (bye) freeGuest(r, m);
+    else m.timer = setTimeout(() => freeGuest(r, m), r.v === 2 ? 90000 : 30000);
+  }
 }
 
-const GRACE = 90000;
-
-function drop(r) {
-  clearTimeout(r.timer);
-  if (rooms.get(r.code) === r) rooms.delete(r.code);
+function relay(ws, msg, raw) {
+  const r = ws.room, me = ws.me, d = msg.d || {};
+  let to, out;
+  if (me === r.host) {
+    to = [...r.guests.values()].filter(g => msg.to === undefined || g.slot === msg.to);
+    out = r.v === 2 ? JSON.stringify({ t: 'm', d }) : raw.toString();
+  } else {
+    to = [r.host];
+    out = r.v === 2 ? JSON.stringify({ t: 'm', from: me.slot, d }) : raw.toString(); // o servidor define quem enviou
+  }
+  // rede lenta: descarta estados velhos, mas nunca os que trazem eventos
+  const old = d.t === 's' && !(d.e && d.e.length);
+  to.forEach(x => { if (x.ws && x.ws.readyState === 1 && !(old && x.ws.bufferedAmount > 12000)) x.ws.send(out); });
+  if (d.t === 'bye') leave(ws, true);
 }
 
-function detach(x) {
-  if (x) { x.room = null; x.close(); }
-}
-
-function leave(ws) {
-  const r = ws.room;
-  if (!r) return;
-  ws.room = null;
-  if (r.host === ws) {
-    r.host = null;
-    const g = r.guest;
-    r.guest = null;
-    if (g) { g.room = null; send(g, { t: 'left' }); }
-    r.timer = setTimeout(() => drop(r), GRACE); // o anfitrião pode voltar
-  } else if (r.guest === ws) {
-    r.guest = null;
-    send(r.host, { t: 'left' });
+function enter(ws, msg) {
+  const code = String(msg.c || '').toUpperCase(), id = String(msg.id || '').slice(0, 40);
+  const v = msg.v === 2 ? 2 : 1, token = String(msg.token || '');
+  const fail = e => send(ws, { t: 'err', e });
+  if (!CODE.test(code)) return fail('bad-code');
+  const mine = m => (token && m.token === token) || (v === 1 && id && m.id === id);
+  let r = rooms.get(code);
+  if (r && r.v !== v) return fail(msg.t === 'host' ? 'in-use' : 'version');
+  if (msg.t === 'host') {
+    if (r) {
+      if (!mine(r.host)) return fail('in-use');
+      attach(ws, r, r.host);
+      r.guests.forEach(g => {
+        if (v === 2) { send(g.ws, { t: 'host-back' }); if (g.ws) send(ws, { t: 'joined', slot: g.slot }); return; }
+        if (g.ws) { g.ws.room = null; g.ws.close(); } // cliente antigo: o convidado entra de novo
+        freeGuest(r, g);
+      });
+    } else {
+      if (players() >= MAX_PLAYERS) return fail('server-full');
+      const max = v === 2 ? Math.max(2, Math.min(10, msg.max | 0 || 2)) : 2;
+      r = { code, v, max, pub: !!msg.pub, pass: String(msg.pw || '').slice(0, 20), name: String(msg.n || '').slice(0, 10), guests: new Map(), host: member(null, id, 0) };
+      rooms.set(code, r);
+      attach(ws, r, r.host);
+    }
+  } else {
+    if (!r || !r.host.ws) return fail('no-room');
+    let m = [...r.guests.values()].find(mine);
+    if (!m) {
+      if (r.pass && String(msg.pw || '') !== r.pass) return fail('bad-pass');
+      if (r.guests.size >= r.max - 1) return fail('full');
+      if (players() >= MAX_PLAYERS) return fail('server-full');
+      let slot = 1;
+      while (r.guests.has(slot)) slot++;
+      m = member(null, id, slot);
+      r.guests.set(slot, m);
+    }
+    attach(ws, r, m);
+    send(r.host.ws, { t: 'joined', slot: m.slot });
   }
 }
 
 wss.on('connection', (ws) => {
-  ws.alive = true;
-  ws.room = null;
-  ws.role = null;
-  ws.win = Date.now();
-  ws.cnt = 0;
-  ws.on('pong', () => { ws.alive = true; });
   ws.on('error', () => {});
-  ws.on('close', () => leave(ws));
+  if (wss.clients.size > MAX_PLAYERS * 2) return ws.terminate();
+  ws.alive = true; ws.room = null; ws.win = Date.now(); ws.cnt = 0;
+  const idle = setTimeout(() => { if (!ws.room) ws.terminate(); }, 15000);
+  ws.on('pong', () => { ws.alive = true; });
+  ws.on('close', () => { clearTimeout(idle); leave(ws, false); });
   ws.on('message', (raw) => {
     const now = Date.now();
     if (now - ws.win > 1000) { ws.win = now; ws.cnt = 0; }
     if (++ws.cnt > 200) return; // limite de mensagens por segundo
-    let m;
-    try { m = JSON.parse(raw); } catch (e) { return; }
-    if (!m || typeof m !== 'object') return;
-
-    if (m.t === 'm') { // retransmite o envelope como veio
-      const r = ws.room;
-      if (!r) return;
-      const to = ws.role === 'host' ? r.guest : r.host;
-      const d = m.d || {};
-      // rede lenta: descarta estados velhos, mas nunca os que trazem eventos (gol, som)
-      const stale = d.t === 's' && !(d.e && d.e.length) && to && to.bufferedAmount > 48000;
-      if (to && to.readyState === 1 && !stale) to.send(raw.toString());
-      if (d.t === 'bye') { // saída de propósito: libera a vaga na hora
-        if (ws === r.host) { leave(ws); drop(r); } else leave(ws);
-      }
-      return;
-    }
-    if (ws.room) return;
-    const code = String(m.c || '').toUpperCase();
-    if (!CODE.test(code)) return send(ws, { t: 'err', e: 'bad-code' });
-
-    const id = String(m.id || '').slice(0, 40);
-    if (m.t === 'host') {
-      let r = rooms.get(code);
-      if (r) {
-        if (!id || r.hostId !== id) return send(ws, { t: 'err', e: 'in-use' });
-        clearTimeout(r.timer);
-        detach(r.host);
-        detach(r.guest); // o convidado entra de novo
-        r.guest = null;
-      } else {
-        if (rooms.size >= MAX_ROOMS) return send(ws, { t: 'err', e: 'busy' });
-        r = { code, hostId: id, guest: null, guestId: '' };
-        rooms.set(code, r);
-      }
-      r.host = ws;
-      ws.room = r;
-      ws.role = 'host';
-      send(ws, { t: 'ok' });
-    } else if (m.t === 'join') {
-      const r = rooms.get(code);
-      if (!r || !r.host) return send(ws, { t: 'err', e: 'no-room' });
-      if (r.guest) {
-        if (!id || r.guestId !== id) return send(ws, { t: 'err', e: 'full' });
-        detach(r.guest);
-      }
-      r.guest = ws;
-      r.guestId = id;
-      ws.room = r;
-      ws.role = 'guest';
-      send(ws, { t: 'ok' });
-      send(r.host, { t: 'joined' });
+    let msg;
+    try { msg = JSON.parse(raw); } catch (e) { return; }
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'm') { if (ws.room) relay(ws, msg, raw); }
+    else if (!ws.room && (msg.t === 'host' || msg.t === 'join')) enter(ws, msg);
+    else if (!ws.room && msg.t === 'list') {
+      const l = [...rooms.values()].filter(r => r.pub && r.v === 1 && r.host.ws && r.guests.size < r.max - 1);
+      send(ws, { t: 'rooms', l: l.slice(0, 25).map(r => ({ c: r.code, n: r.name, lock: !!r.pass })) });
     }
   });
 });
-
-// um erro isolado não derruba o servidor
 process.on('uncaughtException', (e) => console.error(e));
 process.on('unhandledRejection', (e) => console.error(e));
 
@@ -4195,7 +4214,7 @@ server.listen(PORT, () => console.log('NEXT GEN server na porta ' + PORT));
 <script>
 // SERVIDOR DO ONLINE: cole aqui o endereço do seu servidor (ex.: 'wss://meu-jogo.onrender.com').
 // Vazio = conexão direta entre os aparelhos (não precisa de servidor).
-window.NG_SERVER = '';
+window.NG_SERVER = 'wss://next-gen-52de.onrender.com';
 </script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" onerror="this.onerror=null;var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';document.head.appendChild(s)"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -5579,6 +5598,7 @@ window.NG_SERVER = '';
             g.position.y += (ps ? .06 : .12) * Math.sin((p - .25) / .45 * Math.PI);
         // PACK de chute e passe (ajustes somados e desfeitos no quadro seguinte)
         a.kkO = [];
+        kickStyle(a, g, p, ps, ch);
         const add = (j, k, v) => { j[k] += v; a.kkO.push([j, k, v]); };
         const hit = Math.sin(aCl(p / .65) * Math.PI), end = Math.sin(aCl((p - .35) / .65) * Math.PI), back = Math.sin(aCl(p / .3) * Math.PI);
         if (ps) { // passe: pé de lado (parte interna), tronco sobre a bola e braços soltos
@@ -5814,13 +5834,67 @@ window.NG_SERVER = '';
             up(Math.max(0, Math.sin(t * 9)) * .22 * win);
         }
     }
+    // ---------- TÉCNICAS: chutes e domínios variados ----------
+    function tcAdd(list, j, k, v) { j[k] += v; list.push([j, k, v]); }
+    function kickStyle(a, g, p, ps, chip) {
+        if (a.lp === undefined || p < a.lp) { // novo chute: escolhe o gesto
+            const v = Math.hypot(B.vx, B.vz), fx = Math.cos(g.rotation.y), fz = -Math.sin(g.rotation.y);
+            const turn = v > 1 ? (B.vx * fx + B.vz * fz) / v : 1;
+            a.sty = chip ? '' : B.y > 1.15 ? 'bike' : B.y > .55 ? 'volley' : ps ? (turn < .75 ? 'out' : 'in') : v > 20.5 ? 'power' : v < 18.5 && Math.random() < .3 ? 'toe' : 'placed';
+            a.amp = .85 + Math.random() * .3;
+        }
+        a.lp = p;
+        const e = Math.sin(Math.min(1, p) * Math.PI) * a.amp, s = Math.sign(a.legs[1].position.z) || 1, add = (j, k, v) => tcAdd(a.kkO, j, k, v * e);
+        const L = a.legs[1], K = a.knees[1], F = a.ankles[1], T = a.torso, A0 = a.arms[0], A1 = a.arms[1];
+        if (a.sty === 'bike') { // meia-bicicleta: corpo deitado, tesoura no ar
+            add(T.rotation, 'z', .85); add(L.rotation, 'z', 1.1); add(a.legs[0].rotation, 'z', .7); add(a.knees[0].rotation, 'z', -.9);
+            add(A0.rotation, 'x', -.7); add(A1.rotation, 'x', .7); add(g.position, 'y', .45);
+        } else if (a.sty === 'volley') { // voleio: perna alta e aberta, tronco deitado de lado
+            add(L.rotation, 'x', -s * .75); add(L.rotation, 'z', .35); add(T.rotation, 'x', s * .3); add(K.rotation, 'z', -.3); add(g.position, 'y', .1);
+        } else if (a.sty === 'power') { // forte: tronco sobre a bola, finalização longa
+            add(T.rotation, 'z', -.16); add(L.rotation, 'z', .28); add(A0.rotation, 'x', -.3); add(g.position, 'y', .07);
+        } else if (a.sty === 'placed') { // colocado: parte interna do pé e quadril aberto
+            add(L.rotation, 'y', s * -.55); add(T.rotation, 'y', s * .22); add(L.rotation, 'x', s * .15);
+        } else if (a.sty === 'toe') { // bico: perna esticada, ponta à frente
+            add(K.rotation, 'z', .35); add(F.rotation, 'z', -.55); add(L.rotation, 'z', -.3);
+        } else if (a.sty === 'in') { add(L.rotation, 'y', s * -.7); add(K.rotation, 'z', -.15); }
+        else if (a.sty === 'out') { add(L.rotation, 'y', s * .5); add(L.rotation, 'x', -s * .28); add(T.rotation, 'y', -s * .15); }
+    }
+    function touchAnim(g, sp, dt) {
+        const u = g.userData, a = u.a;
+        if (!a || !g.visible || dt <= 0) return;
+        const dx = B.x - g.position.x, dz = B.z - g.position.z, d = Math.hypot(dx, dz), busy = a.gk || u.kk > 0 || u.slide > 0 || u.fl || u.stm > 0 || u.cel > 0;
+        // bola chegando: inicia o domínio
+        if (!busy && !(a.tr > 0) && d < 1.35 && a.pd >= 1.35 && B.y < 2 && Math.hypot(B.vx, B.vz) > 3.5) {
+            const ry = g.rotation.y, s = Math.sign(a.legs[1].position.z) || 1, lat = (dx * Math.sin(ry) + dz * Math.cos(ry)) * s;
+            a.trk = B.y > .95 ? 'chest' : B.y > .45 ? 'thigh' : sp > 3 ? 'orient' : lat > .3 ? 'out' : 'in';
+            a.tr = a.trD = .28 + Math.random() * .12;
+        }
+        a.pd = d;
+        const v = a.ps === undefined ? sp : a.ps;
+        a.ps = v + (sp - v) * Math.min(1, dt * 5);
+        if (!busy) tcAdd(a.tcO, a.torso.rotation, 'z', Math.max(-.14, Math.min(.12, (a.ps - sp) * .06))); // inclina ao arrancar e frear
+        if (!(a.tr > 0)) return;
+        a.tr -= dt;
+        if (busy) return;
+        const e = Math.sin(Math.max(0, 1 - a.tr / a.trD) * Math.PI), s = Math.sign(a.legs[1].position.z) || 1, add = (j, k, x) => tcAdd(a.tcO, j, k, x * e);
+        const L = a.legs[1], K = a.knees[1], T = a.torso, A0 = a.arms[0], A1 = a.arms[1];
+        add(A0.rotation, 'x', -.45); add(A1.rotation, 'x', .45);
+        if (a.trk === 'chest') { add(T.rotation, 'z', .42); add(a.head.rotation, 'z', -.25); add(A0.rotation, 'x', -.4); add(A1.rotation, 'x', .4); add(a.knees[0].rotation, 'z', -.35); add(K.rotation, 'z', -.35); }
+        else if (a.trk === 'thigh') { add(L.rotation, 'z', 1.15); add(K.rotation, 'z', -1.35); add(T.rotation, 'z', .08); }
+        else if (a.trk === 'in') { add(L.rotation, 'z', .35); add(L.rotation, 'y', s * -.95); add(K.rotation, 'z', -.4); }
+        else if (a.trk === 'out') { add(L.rotation, 'x', -s * .45); add(L.rotation, 'y', s * .5); add(K.rotation, 'z', -.4); }
+        else { add(T.rotation, 'y', s * .38); add(L.rotation, 'z', .45); add(L.rotation, 'y', s * -.6); add(T.rotation, 'z', -.1); }
+    }
     function anim(g, sp, dt, lk) {
+        const tu = g.userData.a;
+        if (tu) { if (tu.tcO) for (const [j, k, v] of tu.tcO) j[k] -= v; tu.tcO = []; }
         const o = g.userData.a;
         if (o && o.kkO) { for (const [j, k, v] of o.kkO) j[k] -= v; o.kkO = null; }
         if (o && o.stO) { for (const [j, k, v] of o.stO) j[k] -= v; o.stO = null; }
         animRaw(g, sp, dt, lk);
         const u = g.userData.a;
-        if (u) { stance(g, sp, dt); if (u.stO) animPack(g, sp, dt); }
+        if (u) { stance(g, sp, dt); if (u.stO) animPack(g, sp, dt); touchAnim(g, sp, dt); }
         if (u) for (const L of [u.legs, u.knees, u.ankles]) for (const j of L) { const r = j.rotation; if (r.x !== r.x) r.x = 0; if (r.y !== r.y) r.y = 0; if (r.z !== r.z) r.z = 0; }
     }
     function animRaw(g, sp, dt, lk) {
@@ -7417,14 +7491,125 @@ window.NG_SERVER = '';
         }
         return m;
     }
+    // ---------- IA DE TIME ----------
+    const clp = (v, m) => Math.max(-m, Math.min(m, v));
+    // tempo até alcançar a bola, prevendo a trajetória
+    function icpt(o, sp) {
+        for (let t = 0; t < 2.4; t += .12) {
+            const k = (1 - Math.exp(-.6 * t)) / .6, x = clp(B.x + B.vx * k, W), z = clp(B.z + B.vz * k, H);
+            if (Math.hypot(x - o.x, z - o.z) <= sp * t + .9) return { t: t, x: x, z: z };
+        }
+        return { t: 2.4 + Math.hypot(B.x - o.x, B.z - o.z) / sp, x: B.x, z: B.z };
+    }
+    // define quem pressiona, quem cobre e quem marca quem
+    function teamThink() {
+        [0, 1].forEach(tm => {
+            const dir = tm ? -1 : 1, list = bots.filter(o => o.team === tm && !o.k && !o.remote && !(o.out > 0) && !(o.stun > 0));
+            list.forEach(o => { o.ic = icpt(o, 4.2); o.job = ''; o.mk = null; });
+            const s = list.slice().sort((a, b) => (a.ic.t - (a.was === 'press' ? .25 : 0)) - (b.ic.t - (b.was === 'press' ? .25 : 0)));
+            const hu = tm === 0 ? P : bots.find(o => o.remote);
+            const huT = hu && !(hu.out > 0) ? icpt(hu, 4.6).t : 99;
+            const def = lastTouch >= 0 && lastTouch !== tm;
+            if (s[0]) s[0].job = (setP ? setP.team === tm && (tm === 1 || s[0].ic.t <= huT + .15) : def || s[0].ic.t <= huT + .15) ? 'press' : '';
+            if (def && s[1]) s[1].job = 'cover';
+            if (def) { // os mais perigosos são marcados primeiro
+                const foes = foesOf(tm).sort((a, b) => a.x * dir - b.x * dir);
+                for (const f of foes) {
+                    if (Math.hypot(f.x - B.x, f.z - B.z) < 2.5) continue;
+                    let best = null, bd = 20;
+                    for (const o of list) { const d = Math.hypot(o.x - f.x, o.z - f.z); if (!o.job && !o.mk && d < bd) { bd = d; best = o; } }
+                    if (best) best.mk = f;
+                }
+            }
+            list.forEach(o => { o.was = o.job; });
+        });
+    }
+    // movimentação sem a bola
+    function offBall(o, dir, dt) {
+        const foes = foesOf(o.team), gx = -dir * W;
+        if (o.job === 'cover') // fecha o caminho entre a bola e o gol
+            return [B.x + (gx - B.x) * .3, B.z * .7];
+        if (o.mk) { // entre o marcado e o gol, puxando para a linha de passe
+            const f = o.mk, l = Math.hypot(gx - f.x, f.z) || 1;
+            return [f.x + (gx - f.x) / l * 1.7 + (B.x - f.x) * .12, f.z - f.z / l * 1.7 + (B.z - f.z) * .12];
+        }
+        const depth = o.hx * dir; // <0 defensor, >0 atacante
+        const bx = clp(o.hx + B.x * (depth < -W * .3 ? .4 : .6) + (lastTouch === o.team ? dir * (depth < -W * .3 ? 4 : 9) : -dir * 3), W - 4);
+        const bz = clp(o.hz + B.z * .25, H - 2.5);
+        if (lastTouch !== o.team) return [bx, bz];
+        o.th = (o.th || 0) - dt;
+        if (o.th <= 0 || o.px === undefined) { // procura espaço livre algumas vezes por segundo
+            o.th = .35 + Math.random() * .3;
+            const line = Math.max(0, B.x * dir, ...foes.map(f => f.x * dir)); // impedimento
+            let best = -1e9;
+            for (const ax of [-5, 0, 5]) for (const az of [-7, -3, 0, 3, 7]) {
+                const x = dir * Math.min((bx + ax * dir) * dir, line - .6, W - 3), z = clp(bz + az, H - 2);
+                const free = Math.min(7, ...foes.map(f => Math.hypot(f.x - x, f.z - z)));
+                const mate = Math.min(9, ...bots.filter(m => m !== o && m.team === o.team && !m.k).map(m => Math.hypot((m.px === undefined ? m.x : m.px) - x, (m.pz === undefined ? m.z : m.pz) - z)));
+                const sc = free + mate * .8 + Math.min(3, laneGap(B.x, B.z, x, z, foes)) * 1.8 + x * dir * (depth > 0 ? .18 : .05) - Math.hypot(x - bx, z - bz) * .35 - Math.hypot(x - o.x, z - o.z) * .12;
+                if (sc > best) { best = sc; o.px = x; o.pz = z; }
+            }
+        }
+        return [o.px, o.pz];
+    }
+    function kickBall(o, x, z, pw, vy, pass) {
+        const gx = x - B.x, gz = z - B.z, l = Math.hypot(gx, gz) || 1;
+        B.vx = gx / l * pw; B.vz = gz / l * pw; B.vy = vy;
+        o.m.userData.kk = .4; o.m.userData.kkp = pass ? 1 : 0;
+    }
+    // decisão com a bola: chutar, tocar, conduzir ou afastar
+    function onBall(o, dir, q) {
+        const foes = foesOf(o.team), gk = bots.find(z => z.team !== o.team && z.k);
+        const press = Math.min(9, ...foes.map(f => Math.hypot(f.x - o.x, f.z - o.z)));
+        const prog = B.x * dir, gd = Math.hypot(dir * W - B.x, B.z), err = q.cd >= 2 ? 1.8 : q.cd <= .6 ? .4 : 1;
+        let cz = 0, shot = 0;
+        for (const z of [-GW + .8, GW - .8]) {
+            const s = Math.min(2.5, laneGap(B.x, B.z, dir * W, z, foes)) + (gk ? Math.min(2.5, Math.abs(z - gk.z)) * .6 : 2);
+            if (s > shot) { shot = s; cz = z; }
+        }
+        if (gd < 24 && prog > 0 && (gd < 10 || shot - gd * .09 > 1)) {
+            o.cd = q.cd;
+            return kickBall(o, dir * W, cz + (Math.random() - .5) * err * (.6 + gd * .07), (17 + Math.random() * 6) * q.ks, gd > 15 ? 2.2 : 1.2);
+        }
+        const mates = bots.filter(z => z !== o && z.team === o.team && !z.k && !(z.out > 0));
+        if (o.team === 0 && !(P.out > 0) && !(P.fall > 0)) mates.push(P);
+        let tm = null, best = press < 3 ? -2 : 6, px = 0, pz = 0;
+        for (const z of mates) {
+            const d = Math.hypot(z.x - B.x, z.z - B.z);
+            if (d < 4 || d > 26) continue;
+            for (const lead of [0, 3.5]) { // no pé ou em profundidade
+                const t = d / 14, x = clp(z.x + (z.vx || 0) * t + dir * lead, W - 2), y = clp(z.z + (z.vz || 0) * t, H - 1.5);
+                const gap = laneGap(B.x, B.z, x, y, foes);
+                if (gap < 1.2) continue;
+                const free = Math.min(6, ...foes.map(f => Math.hypot(f.x - x, f.z - y)));
+                const sc = (x - o.x) * dir * .5 + Math.min(4, gap) * 1.6 + free * 1.3 - d * .15 + (Math.hypot(dir * W - x, y) < 14 ? 4 : 0) + (z === P ? 1.5 : 0) + Math.random() * err;
+                if (sc > best) { best = sc; tm = z; px = x; pz = y; }
+            }
+        }
+        if (tm) {
+            o.cd = .9;
+            offMark(o.team, o);
+            return kickBall(o, px, pz, Math.min(18, 5.5 + Math.hypot(px - B.x, pz - B.z) * .68), .3, true);
+        }
+        if (press < 2.5 && prog < -W * .5) { // apertado na defesa: afasta pela lateral
+            o.cd = .8;
+            return kickBall(o, B.x + dir * 14, B.z >= 0 ? H - 2 : -H + 2, 17, 4);
+        }
+        let ang = 0, top = -1e9; // conduz para o lado com mais espaço
+        for (const a of [-1.3, -.8, -.4, 0, .4, .8, 1.3]) {
+            const base = Math.atan2(-B.z * .5, dir * W - B.x) + a, x = B.x + Math.cos(base) * 4, z = B.z + Math.sin(base) * 4;
+            const sc = Math.min(4, laneGap(B.x, B.z, x, z, foes)) * 2 - Math.abs(a) * 1.5 - (Math.abs(z) > H - 1.5 || Math.abs(x) > W - 1.5 ? 20 : 0);
+            if (sc > top) { top = sc; ang = base; }
+        }
+        o.cd = .3;
+        kickBall(o, B.x + Math.cos(ang), B.z + Math.sin(ang), press < 3 ? 6.5 : 8, .2, true);
+    }
     function botsAI(dt) {
-        const near = [1e9, 1e9];
         const bw = botWait > 0;
         if (bw)
             botWait -= dt;
-        bots.forEach(o => { o.bd = Math.hypot(B.x - o.x, B.z - o.z); if (!o.k && !(o.out > 0) && o.bd < near[o.team])
-            near[o.team] = o.bd; });
-        const pd = Math.hypot(B.x - P.x, B.z - P.z);
+        bots.forEach(o => { o.bd = Math.hypot(B.x - o.x, B.z - o.z); });
+        teamThink();
         bots.forEach(o => {
             if (o.stun > 0) {
                 o.stun -= dt;
@@ -7491,6 +7676,8 @@ window.NG_SERVER = '';
                 sp = 5 * q.ks;
                 tx = o.hx;
                 tz = Math.abs(B.x - o.hx) < 26 ? Math.max(-GW + .6, Math.min(GW - .6, B.z + (o.seen ? (o.err || 0) : 0))) : 0;
+                const toGoal = B.vx * o.hx > 0 && Math.abs(B.vx) > 6;
+                if (Math.abs(B.x - o.hx) < 30) tz = clp(toGoal ? B.z + B.vz * Math.min(1, (o.hx - B.x) / B.vx) + (o.err || 0) * .5 : B.z * GW / (GW + Math.abs(B.x - o.hx) * .25), GW - .6);
                 const ud = o.m.userData;
                 o.dvc = (o.dvc || 0) - dt;
                 const inc = Math.sign(B.vx) === Math.sign(o.hx) && Math.abs(B.vx) > 10 && bd < 30;
@@ -7534,103 +7721,24 @@ window.NG_SERVER = '';
                 }
             }
             else {
-                const chase = bd <= near[o.team] && (o.team === 1 || bd <= pd) && (!setP || setP.team === o.team);
+                const chase = o.job === 'press' && (!setP || setP.team === o.team);
                 if (chase) {
-                    const lt = Math.min(.5, bd / Math.max(4, sp * 1.4)) * (B.y < 2 ? 1 : .5);
-                    tx = Math.max(-W, Math.min(W, B.x + B.vx * lt));
-                    tz = Math.max(-H, Math.min(H, B.z + B.vz * lt));
-                    if (bd < 1.7 && o.cd <= 0 && resetT <= 0 && B.y < 1.3 && Math.hypot(B.vx, B.vz) > 7 && touch(o.team, o)) {
-                        B.vx = o.vx * .5;
-                        B.vz = o.vz * .5;
-                        B.vy = 0;
-                        o.cd = .4;
-                    }
-                    else if (bd < 1.7 && o.cd <= 0 && resetT <= 0) {
-                        touch(o.team, o);
-                        const foes = foesOf(o.team), eg0 = bots.find(z => z.team !== o.team && z.k), sh = B.x * dir > W - 22 && (B.x * dir > W - 11 || laneGap(B.x, B.z, dir * W, eg0 && eg0.z > 0 ? -GW + 1.1 : GW - 1.1, foes) > 1.3);
-                        let tm = null;
-                        if (!sh && Math.random() < ((o.team === 1 && Math.hypot(P.x - o.x, P.z - o.z) < 3.4) || bots.some(z => z.team !== o.team && !z.k && Math.hypot(z.x - o.x, z.z - o.z) < 3.2) ? .8 : .4)) {
-                            let best = 0;
-                            const mates = bots.filter(z => z !== o && z.team === o.team && !z.k && !(z.out > 0));
-                            if (o.team === 0 && !(P.out > 0) && !(P.fall > 0))
-                                mates.push(P);
-                            for (const z of mates) {
-                                const dd = Math.hypot(z.x - B.x, z.z - B.z), gain = (z.x - o.x) * dir;
-                                if (dd < 4 || dd > 25 || gain < -7)
-                                    continue;
-                                const gap = laneGap(B.x, B.z, z.x + z.vx * .5, z.z + z.vz * .5, foes), free = Math.min(6, ...foes.map(f => Math.hypot(f.x - z.x, f.z - z.z)));
-                                if (gap < 1.2)
-                                    continue;
-                                const sc2 = gain * .6 + Math.min(4, gap) * 2 + free * 1.3 - dd * .2;
-                                if (sc2 > best) {
-                                    best = sc2;
-                                    tm = z;
-                                }
-                            }
+                    tx = o.ic.x; tz = o.ic.z;
+                    if (bd > 5) sp *= 1.18;
+                    if (bd < 1.7 && o.cd <= 0 && resetT <= 0) {
+                        if (B.y < 1.3 && Math.hypot(B.vx, B.vz) > 7 && touch(o.team, o)) {
+                            B.vx = o.vx * .5; B.vz = o.vz * .5; B.vy = 0; o.cd = q.cd >= 2 ? .5 : .25; // domina antes de decidir
                         }
-                        if (tm) {
-                            const tt = Math.min(.9, Math.hypot(tm.x - B.x, tm.z - B.z) / 13), px = tm.x + tm.vx * tt, pz = tm.z + tm.vz * tt, gx = px - B.x, gz = pz - B.z, gl = Math.hypot(gx, gz) || 1, pw = Math.min(17, 5 + gl * .68);
-                            B.vx = gx / gl * pw;
-                            B.vz = gz / gl * pw;
-                            B.vy = .3;
-                            o.cd = .9;
-                            offMark(o.team, o);
-                            o.m.userData.kk = .4;
-                            o.m.userData.kkp = 1;
-                        }
-                        else {
-                            const eg = bots.find(z => z.team !== o.team && z.k), cz = eg ? (eg.z > 0 ? -1 : 1) * (GW - 1.1) : 0, gx = dir * W - B.x, gz = (sh ? cz + (Math.random() - .5) * 1.8 : (Math.random() - .5) * 5) - B.z, dodge = sh ? null : foes.find(f => (f.x - o.x) * dir > 0 && Math.hypot(f.x - o.x, f.z - o.z) < 4.5), gz2 = dodge ? gz + (dodge.z > o.z ? -1 : 1) * Math.abs(gx) * .7 : gz, gl = Math.hypot(gx, gz2) || 1;
-                            o.cd = sh ? q.cd : .45;
-                            const pw = sh ? (17 + Math.random() * 6) * q.ks : 7.5;
-                            B.vx = gx / gl * pw;
-                            B.vz = gz2 / gl * pw;
-                            B.vy = sh ? 1.5 : .3;
-                            o.m.userData.kk = .4;
-                            o.m.userData.kkp = 0;
-                        }
+                        else { touch(o.team, o); onBall(o, dir, q); }
                     }
                 }
                 else {
-                    const f = o.role === 'DEF' ? .15 : .3;
-                    const adv = (lastTouch === o.team && o.role !== 'DEF') ? dir * 7 : 0;
-                    const back = (lastTouch >= 0 && lastTouch !== o.team && o.role !== 'ATA') ? -dir * 4 : 0;
-                    let rx = 0, rz = 0;
-                    bots.forEach(z => { if (z !== o && z.team === o.team && !z.k) {
-                        const ddx = o.x - z.x, ddz = o.z - z.z, dq = Math.hypot(ddx, ddz);
-                        if (dq < 6 && dq > .01) {
-                            rx += ddx / dq * (6 - dq) * .45;
-                            rz += ddz / dq * (6 - dq) * .45;
-                        }
-                    } });
-                    tx = Math.max(-W + 5, Math.min(W - 5, o.hx + (B.x - o.hx) * f + adv + back + rx));
-                    tz = Math.max(-H + 3, Math.min(H - 3, o.hz + B.z * .2 + rz));
-                    o.mk = null;
-                    if (lastTouch >= 0 && lastTouch !== o.team && o.role !== 'ATA') {
-                        let md = 18;
-                        for (const f of foesOf(o.team)) {
-                            const d = Math.hypot(f.x - tx, f.z - tz);
-                            if (d < md && Math.hypot(f.x - B.x, f.z - B.z) > 2.5 && !bots.some(z => z !== o && z.team === o.team && z.mk === f)) {
-                                md = d;
-                                o.mk = f;
-                            }
-                        }
-                        if (o.mk) {
-                            const f = o.mk, gx = -dir * W - f.x, gz = -f.z, gl = Math.hypot(gx, gz) || 1;
-                            tx += (f.x + gx / gl * 2.2 - tx) * .75;
-                            tz += (f.z + gz / gl * 2.2 - tz) * .75;
-                        }
-                    }
-                    else if (lastTouch === o.team) {
-                        const foes = foesOf(o.team);
-                        if (laneGap(B.x, B.z, tx, tz, foes) < 1.8) {
-                            const l = laneGap(B.x, B.z, tx, tz - 5, foes), r = laneGap(B.x, B.z, tx, tz + 5, foes);
-                            if (!o.open || Math.abs(l - r) > 1.5)
-                                o.open = r > l ? 1 : -1;
-                            tz = Math.max(-H + 3, Math.min(H - 3, tz + o.open * 5));
-                        }
-                    }
+                    [tx, tz] = offBall(o, dir, dt);
+                    tx = clp(tx, W - 2); tz = clp(tz, H - 1.5);
+                    const far = Math.hypot(tx - o.x, tz - o.z);
+                    sp *= far > 7 ? 1.22 : far < 2 ? .75 : 1; // corre quando longe, ajusta quando perto
                 }
-                o.cd -= dt;
+            o.cd -= dt;
                 o.tkc = (o.tkc || 0) - dt;
                 if (chase && o.team === 1 && o.tkc <= 0 && !(P.fall > 0) && !(P.out > 0)) {
                     const pd2 = Math.hypot(P.x - o.x, P.z - o.z), pb = Math.hypot(B.x - P.x, B.z - P.z);
@@ -10625,7 +10733,7 @@ window.NG_SERVER = '';
             pm.rotation.y = pmYaw;
         }
         anim(pm, Math.hypot(P.vx, P.vz), dt, lookAt2(P.x, P.z, P.fx, P.fz));
-        footIK();
+        ballFootIK();
         if (tkT > 0) {
             slidePose(pm, PA, aCl(1 - tkT / .5));
             if (Math.random() < .5)
@@ -10949,7 +11057,7 @@ window.NG_SERVER = '';
         const mix = (o, k, v) => { o[k] = o[k] === o[k] ? o[k] + wrapA(v - o[k]) * w : v; };
         mix(L.rotation, 'z', hip); mix(L.rotation, 'x', Math.atan2(-ikT.z, -ikT.y)); mix(L.rotation, 'y', 0); mix(K.rotation, 'z', knee); mix(N.rotation, 'z', -(hip + knee) * .5);
     }
-    function footIK() {
+    function ballFootIK() {
         const u = pm.userData.a;
         if (!on || chg || kkT > 0 || tkT > 0 || jmpT > 0 || P.fall > 0 || P.out > 0 || (cur === 'GK' && gkBox) || B.y > .7) return;
         const fx = P.fx, fz = P.fz, rx = -fz, rz = fx, bx = B.x - P.x, bz = B.z - P.z, fwd = bx * fx + bz * fz;
@@ -11078,7 +11186,7 @@ window.NG_SERVER = '';
         if (NET.snT > 0)
             return;
         const dc = NET.conn.dataChannel;
-        if (dc && dc.bufferedAmount > 48000)
+        if (dc && dc.bufferedAmount > 8000)
             return;
         NET.snT = 1 / 30;
         const pu = pm.userData, ent = [['0' + cur, nq(P.x), nq(P.z), nq(pm.rotation.y), nq(P.vx), nq(P.vz), P.out > 0 ? 1 : 0, nq(kkT > 0 ? kkT : 0), 0, nq(tkT > 0 ? tkT : 0), 0, 0, 0, nq(pu.cel > 0 ? pu.cel : 0), pu.cv | 0, nq(pu.ls > 0 ? pu.ls : 0)]];
@@ -11092,8 +11200,8 @@ window.NG_SERVER = '';
         if (NET.role !== 'guest' || !d.a || !d.B)
             return;
         const o = performance.now() - d.ts;
-        if (NET.last && d.n <= NET.last.n && d.rs === NET.last.rs)
-            return;
+        if (NET.last && d.n <= NET.last.n && d.rs <= NET.last.rs)
+            return netEvents(d.e);
         if (NET.off !== null)
             NET.jit = (NET.jit || 0) + (Math.abs(o - NET.off) - (NET.jit || 0)) * .08;
         if (NET.off === null || o < NET.off)
@@ -11121,7 +11229,10 @@ window.NG_SERVER = '';
             NET.me.st = d.st[0];
             NET.me.exh = !!d.st[1];
         }
-        (d.e || []).forEach(ev => {
+        netEvents(d.e);
+    }
+    function netEvents(e) {
+        (e || []).forEach(ev => {
             if (ev[0] === 's')
                 sfx(ev[1]);
             else if (ev[0] === 'g')
@@ -11192,7 +11303,8 @@ window.NG_SERVER = '';
         const m = Math.min(1, Math.hypot(ix, iz)), cf = [Math.cos(camA), Math.sin(camA)], dx = cf[0] * -iz - cf[1] * ix, dz = cf[1] * -iz + cf[0] * ix, dl = Math.hypot(dx, dz) || 1;
         const I = { mx: dx / dl * m, mz: dz / dl * m, spr: (sprHold || sprDrag || keys.ShiftLeft || keys.ShiftRight) ? 1 : 0, ax: Math.cos(camAs), az: Math.sin(camAs) };
         NET.inT -= dt;
-        if (NET.inT <= 0) {
+        const pI = NET.I;
+        if (NET.inT <= 0 || (pI && NET.inT < 1 / 60 && (pI.spr !== I.spr || Math.abs(pI.mx - I.mx) + Math.abs(pI.mz - I.mz) > .5))) {
             NET.inT = 1 / 30;
             netSend({ t: 'i', mx: nq(I.mx), mz: nq(I.mz), spr: I.spr, ax: nq(I.ax), az: nq(I.az) });
         }
@@ -11374,6 +11486,8 @@ window.NG_SERVER = '';
                 if (NET.role === 'host' && NET.rq.length < 4 && (d.k === 'shoot' || d.k === 'pass' || d.k === 'tackle' || d.k === 'poke' || d.k === 'jump' || d.k === 'drib' || d.k === 'flow'))
                     NET.rq.push(d);
             }
+            else if (d.t === 'bye' && NET.role && on)
+                netClosed();
             else if (d.t === 'hello' && NET.mm && NET.role)
                 netSend({ t: 'full' }); // estranho tentando ocupar a vaga de quem caiu
             else if (d.t === 'hello' && NET.mm) {
@@ -11482,6 +11596,14 @@ window.NG_SERVER = '';
             return;
         NET.closing = true;
         const inMatch = !!(NET.role && on);
+        if (inMatch && NET.role === 'host' && NET.rb) {
+            NET.rb.remote = false;
+            NET.mm = null;
+            netReset();
+            netToast('Adversário saiu. Um bot assumiu o lugar.');
+            NET.closing = false;
+            return;
+        }
         netReset();
         nStat(txt || 'A conexão com o amigo terminou.', 'fbad');
         if (NET.mm && !inMatch) { // saiu antes de começar: volta a procurar
@@ -11512,7 +11634,7 @@ window.NG_SERVER = '';
         if (!(NET.role && on && NET.peer && (NET.redial || NET.peer.connect)) || NET.closing)
             return netClosed();
         if (!NET.wait) {
-            NET.wait = performance.now() + 60000;
+            NET.wait = performance.now() + 30000;
             NET.tryT = 0;
             netToast('Conexão caiu. Reconectando…');
         }
@@ -11539,7 +11661,7 @@ window.NG_SERVER = '';
             return;
         if (now > NET.wait)
             return netClosed('Não foi possível reconectar.');
-        if (now - NET.tryT > 4000 && (NET.role === 'guest' || NET.redial)) {
+        if (now - NET.tryT > 2500 && (NET.role === 'guest' || NET.redial)) {
             NET.tryT = now;
             if (NET.redial)
                 return NET.redial(now - NET.seen > 25000);
@@ -11547,7 +11669,7 @@ window.NG_SERVER = '';
                 if (NET.peer.disconnected)
                     NET.peer.reconnect();
                 const old = NET.conn;
-                NET.conn = NET.peer.connect(NET_ID(NET.code), { reliable: true, serialization: 'json' });
+                NET.conn = NET.peer.connect(NET_ID(NET.code), { reliable: false, serialization: 'json' });
                 if (old)
                     old.close();
                 netBind(NET.conn);
@@ -11555,6 +11677,9 @@ window.NG_SERVER = '';
             catch (e) { }
         }
     }, 1000);
+    const netRetryNow = () => { if (NET.wait) NET.tryT = 0; };
+    addEventListener('online', netRetryNow);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) netRetryNow(); });
     function netBind(c) {
         const op = () => {
             clearTimeout(NET.to);
@@ -11601,7 +11726,7 @@ window.NG_SERVER = '';
     } };
     function netUrl(s) { s = String(s || '').trim().replace(/^http(s?):\/\//i, 'ws$1://'); if (!/^wss?:\/\//i.test(s))
         s = 'wss://' + s; return s.replace(/\/+$/, ''); }
-    const NET_ERR = { 'in-use': 'Seu código já está em uso em outra sala.', 'no-room': 'Sala não encontrada. Seu amigo precisa tocar em Criar sala primeiro.', 'full': 'A sala já está cheia.', 'busy': 'O servidor está cheio. Tente mais tarde.', 'bad-code': 'Código inválido.' };
+    const NET_ERR = { 'in-use': 'Seu código já está em uso em outra sala.', 'no-room': 'Sala não encontrada. Seu amigo precisa tocar em Criar sala primeiro.', 'full': 'A sala já está cheia.', 'busy': 'O servidor está cheio. Tente mais tarde.', 'bad-code': 'Código inválido.', 'server-full': 'O servidor atingiu o limite de jogadores. Tente mais tarde.', 'bad-pass': 'Senha da sala incorreta.', 'version': 'Essa sala usa outra versão do jogo.' };
     function netRelay(url, role, code) {
         if (location.protocol === 'https:' && /^ws:\/\//i.test(url) && !/^ws:\/\/(localhost|127\.0\.0\.1)/i.test(url))
             return nStat('Esta página é https: o endereço do servidor precisa começar com wss://', 'fbad');
@@ -11613,6 +11738,7 @@ window.NG_SERVER = '';
             return nStat('Endereço do servidor inválido.', 'fbad');
         }
         const inGame = () => !!(NET.role && on);
+        const opt = NET.mm ? {} : { pw: npw.value.trim(), pub: npub.checked, n: myNm() };
         const H = {}, w = { open: false, get dataChannel() { return { bufferedAmount: ws.bufferedAmount || 0 }; }, send(o) { try {
                 if (ws.readyState === 1)
                     ws.send(JSON.stringify({ t: 'm', d: o }));
@@ -11636,7 +11762,7 @@ window.NG_SERVER = '';
         } }, 60000);
         const pair = () => { w.open = true; NET.conn = w; netBind(w); };
         const wire = s => {
-        s.onopen = () => s.send(JSON.stringify({ t: role, c: code, id: NET.cid || (NET.cid = Math.random().toString(36).slice(2)) }));
+        s.onopen = () => s.send(JSON.stringify({ t: role, c: code, id: NET.cid || (NET.cid = savedId()), ...opt }));
         s.onmessage = ev => {
             if (s !== ws)
                 return;
@@ -11671,6 +11797,8 @@ window.NG_SERVER = '';
             else if (m.t === 'err') {
                 if (inGame())
                     return void s.close(); // sala ainda não liberada: tenta de novo
+                if (m.e === 'server-full')
+                    return mmStop(NET_ERR[m.e], 'fbad');
                 if (mmNext(m.e === 'no-room' ? 'none' : m.e === 'in-use' ? 'inuse' : 'full'))
                     return;
                 netReset();
@@ -11719,6 +11847,8 @@ window.NG_SERVER = '';
         nStat('Criando a sala…');
         nUI();
         NET.peer.on('open', () => nStat(NET.mm ? 'Esperando um adversário entrar…' : 'Sala aberta! Seu amigo deve tocar em Entrar e digitar o seu código: ' + code.slice(0, 3) + ' ' + code.slice(3), 'fok'));
+        const hp = NET.peer;
+        hp.on('disconnected', () => setTimeout(() => { if (NET.peer === hp && !hp.destroyed && hp.disconnected) try { hp.reconnect(); } catch (e) { } }, 1500));
         NET.peer.on('connection', c => {
             if ((NET.conn && NET.conn.open && !netFrozen()) || (NET.mm && NET.role && c.peer !== NET.gid)) {
                 c.on('open', () => { try {
@@ -11770,7 +11900,7 @@ window.NG_SERVER = '';
         nStat('Procurando a sala…');
         nUI();
         NET.peer.on('open', () => {
-            const c = NET.peer.connect(NET_ID(code), { reliable: true, serialization: 'json' });
+            const c = NET.peer.connect(NET_ID(code), { reliable: false, serialization: 'json' });
             NET.conn = c;
             netBind(c);
             NET.to = setTimeout(() => { if (!c.open && !mmNext('full')) {
@@ -11783,7 +11913,7 @@ window.NG_SERVER = '';
             return; netReset(); nStat(t === 'peer-unavailable' ? 'Sala não encontrada. Seu amigo precisa tocar em Criar sala primeiro.' : 'Erro de conexão (' + (t || 'desconhecido') + ').', 'fbad'); });
     }
     // ---------- partida rápida: procura uma sala pública; se não houver, abre uma e espera ----------
-    const mmCode = i => 'MMP' + 'ABC'[Object.keys(FM).indexOf(NET.mm.f)] + 'A' + '23456'[i];
+    const mmCode = i => 'MMP' + 'ABC'[Object.keys(FM).indexOf(NET.mm.f)] + 'A' + '23456789'[i];
     function mmStop(txt, cls) { NET.mm = null; clearTimeout(NET.mmT); netReset(); mmLabel(); if (txt) nStat(txt, cls); }
     function mmLabel() { mmBtn.textContent = NET.mm ? 'Cancelar busca' : 'Partida rápida'; mmBtn.style.display = NET.role || (NET.lobby && !NET.mm) ? 'none' : ''; }
     function mmScan() { Object.assign(NET.mm, { i: 0, free: -1, hosting: false }); mmGo(); }
@@ -11815,7 +11945,7 @@ window.NG_SERVER = '';
         else {
             if (why === 'none' && m.free < 0)
                 m.free = m.i;
-            if (++m.i > 4) {
+            if (++m.i > 7) {
                 if (m.free < 0) {
                     mmStop('Todas as salas estão cheias. Tente daqui a pouco.', 'fbad');
                     return true;
@@ -11833,6 +11963,40 @@ window.NG_SERVER = '';
     mmBtn.className = $n('nhost').className;
     mmBtn.textContent = 'Partida rápida';
     $n('nhost').parentNode.insertBefore(mmBtn, $n('nhost'));
+    // ---------- salas públicas e senha (modo servidor) ----------
+    const savedId = () => { const novo = Math.random().toString(36).slice(2); try {
+        const v = localStorage.getItem('ng_cid') || novo; localStorage.setItem('ng_cid', v); return v;
+    } catch (e) { return novo; } };
+    const el = (tag, props) => Object.assign(document.createElement(tag), props);
+    const npw = el('input', { placeholder: 'Senha da sala (opcional)', maxLength: 20, className: $n('njc').className });
+    const npub = el('input', { type: 'checkbox' }), npubL = el('label', { className: 'hint' });
+    npubL.append(npub, ' Mostrar minha sala na lista pública');
+    const nlb = el('button', { textContent: 'Ver salas abertas', className: $n('nhost').className }), nls = el('div', {});
+    [npw, npubL, nlb, nls].forEach(x => mmBtn.parentNode.insertBefore(x, mmBtn));
+    nlb.onclick = () => {
+        const url = netSrv();
+        if (!url)
+            return nStat('A lista de salas precisa de um servidor configurado.', 'fbad');
+        nls.textContent = 'Buscando salas…';
+        let ws;
+        try { ws = new WebSocket(netUrl(url)); }
+        catch (e) { nls.textContent = 'Endereço do servidor inválido.'; return; }
+        const fim = setTimeout(() => { ws.close(); nls.textContent = 'O servidor não respondeu. Tente de novo.'; }, 60000);
+        ws.onopen = () => ws.send(JSON.stringify({ t: 'list' }));
+        ws.onerror = () => { clearTimeout(fim); nls.textContent = 'Não foi possível conectar.'; };
+        ws.onmessage = ev => {
+            clearTimeout(fim);
+            ws.close();
+            let l = [];
+            try { l = JSON.parse(ev.data).l || []; } catch (e) { }
+            nls.textContent = l.length ? '' : 'Nenhuma sala aberta agora.';
+            l.forEach(r => {
+                const b = el('button', { className: nlb.className, textContent: (r.n || 'Sala') + ' · ' + r.c + (r.lock ? ' 🔒' : '') });
+                b.onclick = () => netJoin(r.c);
+                nls.appendChild(b);
+            });
+        };
+    };
     mmBtn.onclick = () => {
         if (NET.mm)
             return mmStop('Busca cancelada.');
