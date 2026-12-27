@@ -521,6 +521,8 @@ canvas {
   justify-content:flex-start;
 }
 
+.skcols { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; align-items:start; width:100%; }
+
 #acts, #pasvs {
   flex-direction:column;
   flex-wrap:nowrap;
@@ -4233,12 +4235,6 @@ html body #drib i.pv, html body #drib i.f { color:#fff; }
         <button class="chip" data-s="s5">
          Dribles
         </button>
-        <button class="chip" data-s="s6">
-         Chutes
-        </button>
-        <button class="chip" data-s="s8">
-         Passes
-        </button>
         <button class="chip" data-s="s7">
          FLOW
         </button>
@@ -4247,15 +4243,9 @@ html body #drib i.pv, html body #drib i.f { color:#fff; }
         <div class="lbl">
          Arrancada: toque 2 vezes no botão Correr (recarga de 6 s)
         </div>
-        <div class="lbl">
-         Ativas (escolha 2)
-        </div>
-        <div id="acts">
-        </div>
-        <div class="lbl">
-         Passivas (escolha 2)
-        </div>
-        <div id="pasvs">
+        <div class="skcols">
+         <div><div class="lbl">Passiva (escolha 2)</div><div id="pasvs"></div></div>
+         <div><div class="lbl">Ativa (escolha 2)</div><div id="acts"></div></div>
         </div>
        </div>
        <div class="hs" id="s5">
@@ -4267,14 +4257,14 @@ html body #drib i.pv, html body #drib i.f { color:#fff; }
         <div id="drs">
         </div>
        </div>
-       <div class="hs" id="s6">
+       <div class="hs" id="s6" hidden style="display:none">
         <div class="lbl">
          Segure Chutar para carregar e solte. Arraste o botão para mirar: para os lados gira a linha; a direção do arrasto na hora de soltar também escolhe o tipo de chute. A firmeza da mira fica em Ajustes › Controles.
         </div>
         <div id="kgs">
         </div>
        </div>
-       <div class="hs" id="s8">
+       <div class="hs" id="s8" hidden style="display:none">
         <div class="lbl">
          Segure Passe (PC: E · controle: X) para mirar e solte. Arraste ▲ para passe alto e ▼ para rasteiro.
         </div>
@@ -6857,7 +6847,45 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
         }
     }
     // pose dos dribles: serve para o jogador local e para os vistos pela rede
+    // ===== PACK DE DRIBLES: substitui pernas, tronco e altura dos dribles (o GLB acompanha) =====
+    const PKD = (() => {
+const D={x:0,z:0,y:0,yaw:0,lx:.15,lz:0,lh:0,ls:0,lk:.15,lf:0,rh:0,rs:0,rk:.15,rf:0,bx:0,by:.11,bz:.45};
+const MOVES={
+"Pedalada":[[0,{}],[.2,{rh:.5,rs:.25,rk:.5,lk:.4,y:-.05,lz:.1}],[.35,{rh:.7,rs:-.35,rk:.3,y:-.05,lz:.2}],[.5,{rs:-.1,y:-.06,lk:.4,rk:.4}],[.65,{lh:.5,ls:-.25,lk:.5,y:-.05,lz:-.1}],[.8,{lh:.7,ls:.35,lk:.3,y:-.05,lz:-.2}],[1,{y:-.08,lk:.5,rk:.5,lz:.2}],[1.2,{x:-.35,z:.4,rh:.4,rs:-.4,lz:-.25,bx:-.6,bz:.9}],[1.6,{x:-.7,z:1.2,lh:.5,rk:.8,bx:-.75,bz:1.65}]],
+"Elástico":[[0,{bx:-.15}],[.25,{rh:.45,rs:-.15,rk:.3,bx:-.2}],[.45,{rh:.45,rs:-.5,rk:.2,lz:.25,y:-.08,lk:.5,bx:-.5}],[.6,{rh:.5,rs:.25,rk:.25,lz:-.3,y:-.08,lk:.5,bx:.25,bz:.5}],[.85,{x:.3,z:.35,lh:.5,rk:.8,lz:-.2,bx:.55,bz:.95}],[1.3,{x:.55,z:1.2,rh:.5,lk:.9,bx:.6,bz:1.65}]],
+"Finta de corpo":[[0,{}],[.35,{x:-.25,lz:.45,rs:-.45,rk:.6,y:-.12,lk:.4,yaw:-.25}],[.55,{x:-.28,lz:.4,rs:-.45,rk:.7,y:-.13,lk:.5,yaw:-.25}],[.75,{x:.1,lz:-.35,rs:.2,ls:.4,yaw:.35,bx:.2,bz:.55}],[1,{x:.45,z:.45,lz:-.2,rh:.5,lk:.8,yaw:.25,bx:.55,bz:1}],[1.4,{x:.7,z:1.3,lh:.6,rk:.9,bx:.7,bz:1.75}]],
+"Puxada":[[0,{bz:.55}],[.25,{rh:.75,rk:.45,rf:-.3,lk:.35,bz:.5}],[.6,{rh:.05,rk:.6,rf:-.3,lk:.4,y:-.05,bz:.12}],[.8,{rh:-.1,rs:.2,rk:.7,yaw:.3,bx:.15,bz:.15}],[1.05,{x:.35,z:.1,yaw:1,lz:-.15,lh:.4,bx:.75,bz:.3}],[1.4,{x:.95,z:.15,yaw:1.45,rh:.5,lk:.9,bx:1.45,bz:.3}]],
+"Giro 360°":[[0,{}],[.25,{rh:.65,rk:.4,bz:.35}],[.5,{z:.25,yaw:1.57,rh:.2,rk:.8,y:-.05,lz:-.15,bz:.2,bx:-.05}],[.75,{z:.5,yaw:3.14,lh:.3,ls:.3,lk:.7,bz:.35}],[1,{z:.8,yaw:4.71,lh:.6,lk:.4,rk:.6,bz:.8}],[1.25,{z:1.1,yaw:6.283,rh:.3,bz:1.5}],[1.55,{z:1.55,yaw:6.283,lh:.4,rk:.8,bz:2}]],
+"Meia-lua":[[0,{}],[.3,{z:.2,rh:-.4,rk:.6,bz:.65}],[.45,{z:.3,rh:.6,rs:-.2,rk:.2,lz:.15,bx:-.25,bz:.9}],[.8,{x:.55,z:.85,lh:.7,rk:1.1,lz:-.2,yaw:.45,bx:-.65,bz:1.7}],[1.15,{x:.65,z:1.7,rh:.7,lk:1.1,bx:-.5,bz:2.3}],[1.55,{x:.1,z:2.4,lh:.6,rk:1,yaw:-.45,bx:-.05,bz:2.8}]],
+"Caneta":[[0,{}],[.3,{rh:-.35,rk:.7,lk:.35,bz:.5}],[.45,{z:.1,rh:.55,rs:.1,rk:.15,bz:.75}],[.7,{x:-.45,z:.65,lh:.7,rk:1,yaw:-.4,bz:1.55}],[1.05,{x:-.6,z:1.5,rh:.7,lk:1.1,bz:2.2}],[1.45,{x:-.15,z:2.2,lh:.6,rk:1,yaw:.4,bz:2.65}]],
+"Lambreta":[[0,{bz:.15}],[.3,{rh:.5,rk:.9,lh:-.15,bz:.08,by:.13}],[.5,{y:.05,rh:-.1,rk:1.5,lh:-.2,lk:1.2,lx:.35,bz:-.12,by:.35}],[.7,{y:.18,lh:-.5,lk:2,rk:.5,lx:.6,bz:-.35,by:.9}],[.95,{z:.25,lx:.4,lk:.5,by:2.3,bz:.15}],[1.25,{z:.6,lh:.5,rk:.8,by:2.1,bz:1.1}],[1.6,{z:1.2,rh:.5,lk:.8,by:.11,bz:1.9}],[1.9,{z:1.6,by:.35,bz:2.25}]],
+"Chapéu":[[0,{bz:.45}],[.25,{rh:.15,rk:.5,rf:.3,y:-.1,lk:.45,bz:.4}],[.4,{rh:.85,rk:.35,rf:-.5,lx:-.1,bz:.55,by:.6}],[.7,{x:-.35,z:.5,lh:.6,rk:.9,bz:1.25,by:2.15}],[1,{x:-.55,z:1.15,rh:.6,lk:1,bz:1.8,by:1.7}],[1.35,{x:-.35,z:1.9,lh:.5,rk:.9,bz:2.35,by:.11}],[1.65,{x:-.1,z:2.2,bz:2.65,by:.25}]]
+};
+function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
+ const A=m[i],B=m[i+1],u=Math.min(1,Math.max(0,(t-A[0])/(B[0]-A[0]))),P=m[Math.max(0,i-1)],N=m[Math.min(m.length-1,i+2)],o={};
+ for(const k in D){const g=f=>f[1][k]??D[k],a=g(A),b=g(B),dt=B[0]-A[0];
+  const va=(b-g(P))/(B[0]-P[0]||1)*dt,vb=(g(N)-a)/(N[0]-A[0]||1)*dt,u2=u*u,u3=u2*u;
+  o[k]=(2*u3-3*u2+1)*a+(u3-2*u2+u)*va+(-2*u3+3*u2)*b+(u3-u2)*vb}
+ o.by=Math.max(.11,o.by);return o}
+        const nm = { pedalada: ['Pedalada', 1], elastico: ['Elástico', -1], finta: ['Finta de corpo', -1], puxada: ['Puxada', -1], meialua: ['Meia-lua', 1], roleta: ['Giro 360°', 1], chapeu: ['Chapéu', 1], caneta: ['Caneta', 1], lambreta: ['Lambreta', 1] };
+        return { get(id, p, sd) { const n = nm[id]; if (!n) return null; const m = MOVES[n[0]]; return { o: sample(m, p * m[m.length - 1][0]), mir: sd !== n[1] }; } };
+    })();
     function drPose(pm, PA, skId, skSide, skT, skD, P) {
+        const y0 = pm.position.y;
+        drPose0(pm, PA, skId, skSide, skT, skD, P);
+        const p = Math.max(0, Math.min(1, 1 - skT / skD)), q = PKD.get(skId, p, skSide);
+        if (!q) return;
+        const o = q.o, sg = q.mir ? -1 : 1, ss = t => t * t * (3 - 2 * t), w = ss(Math.min(1, p / .14)) * ss(Math.min(1, (1 - p) / .22));
+        const set = (r, k, v) => { r[k] += (v - r[k]) * w; };
+        ['r', 'l'].forEach((n, i) => {
+            const e = q.mir ? 1 - i : i, h = o[n + 'h'], kn = o[n + 'k'];
+            set(PA.legs[e].rotation, 'z', h); set(PA.legs[e].rotation, 'x', o[n + 's'] * sg);
+            set(PA.knees[e].rotation, 'z', -kn); set(PA.ankles[e].rotation, 'z', kn - h - o[n + 'f']);
+        });
+        set(PA.torso.rotation, 'z', -o.lx); set(PA.torso.rotation, 'x', o.lz * sg);
+        set(pm.position, 'y', y0 + o.y);
+    }
+    function drPose0(pm, PA, skId, skSide, skT, skD, P) {
         // (usa só o que recebe por parâmetro)
             const p = 1 - skT / skD, sd = skSide, S1 = Math.sin(p * Math.PI), sm = t => t * t * (3 - 2 * t), cl = t => Math.max(0, Math.min(1, t)), lr = (x, y, t) => x + (y - x) * t, s5 = t => t * t * t * (t * (6 * t - 15) + 10), wv = s5(cl(p / .16)) * s5(cl((1 - p) / .3)), M = (o, k, v) => { if (o === L0 || o === L1) v *= 1.22; o[k] += (v - o[k]) * wv; }, addTo = (o, k, d) => { o[k] += d * wv; }, Y = v => { pm.position.y += v * wv; }, L0 = PA.legs[0].rotation, L1 = PA.legs[1].rotation, K0 = PA.knees[0].rotation, K1 = PA.knees[1].rotation, N0 = PA.ankles[0].rotation, N1 = PA.ankles[1].rotation, AR0 = PA.arms[0].rotation, AR1 = PA.arms[1].rotation, TR = PA.torso.rotation, HD = PA.head.rotation, pr = pm.rotation, ant = p < .18 ? Math.sin(p / .18 * Math.PI) : 0;
             pr.z *= 1 - .7 * wv;
@@ -8323,6 +8351,64 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
             foul(1, P.x, P.z, 1, o);
     }
     const rulesOn = () => rules.on && mode !== 'treino';
+    // ===== PONTOS: passe, chute, drible e desarme somam; roubar a bola de um aliado tira =====
+    const PTS = { passe: 10, chute: 5, drible: 10, desarme: 15, aliado: -10 };
+    let posse = null, soltou = '', rouboEm = 0, dribles = [], ptEl = null;
+    const humano = q => q === P || !!(q && q.remote);
+    const timeDe = q => q === P ? 0 : q.team;
+    function pontua(q, tipo, texto) {
+        if (!humano(q)) return;
+        q.pt = Math.max(0, (q.pt || 0) + PTS[tipo]);
+        q.aviso = [texto + ' ' + (PTS[tipo] > 0 ? '+' : '') + PTS[tipo], performance.now()];
+    }
+    function marcaToque(who) {
+        const q = who === 'P' ? P : who;
+        if (!q || q === posse) return;
+        const a = posse, agora = performance.now();
+        if (a) {
+            if (timeDe(a) === timeDe(q)) {
+                if (soltou === 'pass') pontua(a, 'passe', 'Passe');
+                // o aliado ainda estava com a bola no pé: quem tirou perde pontos
+                else if (!soltou && agora - rouboEm > 1500 && distB(a) < 1.2 && Math.hypot(B.vx - (a.vx || 0), B.vz - (a.vz || 0)) < 6) {
+                    rouboEm = agora;
+                    pontua(q, 'aliado', 'Roubou do aliado');
+                }
+            }
+            else if (!soltou && agora - rouboEm > 1500) {
+                rouboEm = agora;
+                pontua(q, 'desarme', 'Desarme');
+            }
+        }
+        posse = q;
+        soltou = '';
+    }
+    function marcaChute(q, tipo) {
+        marcaToque(q);
+        soltou = tipo === 'pass' ? 'pass' : 'shoot';
+        if (soltou === 'shoot') pontua(q, 'chute', 'Chute');
+    }
+    function marcaDrible(q) {
+        if (bots.some(o => o !== q && o.team !== timeDe(q) && !o.k && Math.hypot(o.x - q.x, o.z - q.z) < 3) || (timeDe(q) !== 0 && Math.hypot(P.x - q.x, P.z - q.z) < 3))
+            dribles.push({ q: q, t: performance.now() + 800 });
+    }
+    function placarPontos() {
+        const agora = performance.now();
+        if (resetT > 0) { posse = null; dribles = []; }
+        dribles = dribles.filter(d => {
+            if (agora < d.t) return true;
+            if (posse === d.q) pontua(d.q, 'drible', 'Drible');
+            return false;
+        });
+        if (!ptEl) {
+            ptEl = document.createElement('div');
+            ptEl.style.cssText = 'position:fixed;left:50%;top:calc(58px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:15;pointer-events:none;padding:3px 12px;border-radius:12px;background:rgba(0,0,0,.55);color:#fff;font:700 13px sans-serif;white-space:nowrap';
+            document.body.appendChild(ptEl);
+        }
+        const g = NET.role === 'guest', meu = g ? (NET.pt ? NET.pt[1] : 0) : (P.pt || 0), av = g ? NET.aviso : P.aviso;
+        ptEl.style.display = on ? 'block' : 'none';
+        const txt = '\u2b50 ' + meu + ' pts' + (av && agora - av[1] < 1800 ? '  \u00b7  ' + av[0] : '');
+        if (ptEl.textContent !== txt) ptEl.textContent = txt;
+    }
     function touch(team, who) {
         if (setP && setP.team !== team)
             return false;
@@ -8338,6 +8424,7 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
                 setPiece(1 - team, Math.max(-W + 1, Math.min(W - 1, q.x)), Math.max(-H + 1, Math.min(H - 1, q.z)), 'IMPEDIMENTO');
             }
         }
+        marcaToque(who);
         return true;
     }
     function offMark(team, who) {
@@ -8509,7 +8596,7 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
             o.sh.position.z = o.z;
         }
         // colisão entre corpos: empurra para fora da sobreposição e tira a velocidade que entra no outro corpo
-        const RB = 1.02, live = o => o.out <= 0 && !o.slide && o.m.visible;
+        const RB = .9, live = o => o.out <= 0 && !o.slide && o.m.visible;
         const sep = (a, b, wa, wb) => {
             const dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz);
             if (d >= RB)
@@ -8723,6 +8810,16 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
         o.cd = .3;
         kickBall(o, B.x + Math.cos(ang), B.z + Math.sin(ang), press < 3 ? 6.5 : 8, .2, true);
     }
+    // bot só mexe numa bola dominada se for adversário, chegar perto o bastante e a proteção tiver acabado
+    function podeTocar(o) {
+        const d = carry ? P : bots.find(b => b !== o && b.carry && !(b.stun > 0) && !b.slide);
+        if (!d) return true;
+        const ag = performance.now();
+        if (o.team === (d === P ? 0 : d.team) || ag < (d === P ? ganhou : d.ganhou) + PROTEGE || distB(o) >= ROUBO) return false;
+        if (d === P) { carry = false; trava = ag + TRAVA; }
+        else { d.carry = false; d.trava = ag + TRAVA; }
+        return true;
+    }
     function botsAI(dt) {
         const bw = botWait > 0;
         if (bw)
@@ -8845,7 +8942,7 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
                 if (chase) {
                     tx = o.ic.x; tz = o.ic.z;
                     if (bd > 5) sp *= 1.18;
-                    if (bd < 1.7 && o.cd <= 0 && resetT <= 0) {
+                    if (bd < 1.7 && o.cd <= 0 && resetT <= 0 && podeTocar(o)) {
                         if (B.y < 1.3 && Math.hypot(B.vx, B.vz) > 7 && touch(o.team, o)) {
                             B.vx = o.vx * .5; B.vz = o.vz * .5; B.vy = 0; o.cd = q.cd >= 2 ? .5 : .25; // domina antes de decidir
                         }
@@ -8871,7 +8968,7 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
                         return;
                     }
                 }
-                if (bd < .85 && B.y < 1.3 && resetT <= 0 && ghostT <= 0 && (!setP || setP.team === o.team)) {
+                if (bd < .85 && B.y < 1.3 && resetT <= 0 && ghostT <= 0 && (!setP || setP.team === o.team) && podeTocar(o)) {
                     touch(o.team, o);
                     const nx = (B.x - o.x) / (bd || 1), nz = (B.z - o.z) / (bd || 1), rv = (B.vx - o.vx) * nx + (B.vz - o.vz) * nz;
                     if (rv < 0) {
@@ -8915,6 +9012,7 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
     // 12. INÍCIO DE PARTIDA
     // ========================================================================
     function start(fmt, role) {
+        P.pt = 0; P.aviso = null; posse = null; soltou = ''; dribles = []; NET.pt = null; NET.aviso = null;
         C.clearViewOffset();
         C.fov = 62;
         C.updateProjectionMatrix();
@@ -9025,6 +9123,26 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
     let camHold = 0; // segundos até a câmera voltar para as costas do jogador
     let skStick = 0; // depois de um drible, a bola fica colada no pé por um instante
     let spB = 0, cutCd = 0, footS = 1; // velocidade anterior, recarga do corte e lado do próximo toque
+    let carry = false; // bola dominada pelo jogador
+    // ===== POSSE DE BOLA: mesma regra para anfitrião e 2º jogador =====
+    const ALCANCE = 1.15, ROUBO = .7, PROTEGE = 600, TRAVA = 700; // metros, metros, ms, ms
+    let trava = 0, ganhou = 0, hist = [];
+    const distB = a => Math.hypot(a.x - B.x, a.z - B.z);
+    // vale para qualquer quantidade de jogadores: só um domina a bola por vez
+    const temDono = quem => (quem !== P && carry) || bots.some(b => b !== quem && b.carry && !(b.stun > 0) && !(b.out > 0) && !b.slide);
+    function grudaBola(px, pz, fx, fz, vx, vz, ph, dt) {
+        ph /= Math.PI;
+        const n = Math.floor(ph), fr = ph - n, run = Math.min(1, Math.hypot(vx, vz) / 4);
+        const raio = .5 + .2 * Math.sin(fr * Math.PI) * run, lado = .12 * (n & 1 ? -1 : 1) * Math.cos(fr * Math.PI) * run;
+        const face = Math.atan2(fz, fx), dx = B.x - px, dz = B.z - pz, dist = Math.hypot(dx, dz), k = 1 - Math.exp(-16 * dt);
+        let ang = wrapA(Math.atan2(dz, dx) - face);
+        ang += wrapA(Math.atan2(lado, raio) - ang) * k;
+        const r = Math.max(.45, dist + (Math.hypot(raio, lado) - dist) * k);
+        B.x = px + Math.cos(face + ang) * r;
+        B.z = pz + Math.sin(face + ang) * r;
+        B.vx = vx; B.vz = vz; B.vy = 0; B.y = BR; B.sp = 0; B.dip = 0;
+        return n;
+    }
     let tchT = 0; // logo após cada toque a bola rola mais solta
     let ctCd = 0, ctK = 0, ctW = 0; // domínio de bola: recarga, tipo (1 peito · 2 coxa · 3 pé) e janela de amortecimento
     let spP = 0, sIx = 0, sIz = 0, cur = 'ATA', fmtNow = '5v5', holdT = 0, dvT = 0, gkCd = 0, tkT = 0, tkCd = 0, lastDir = [0, 0], camA = 0, camP = 0, dragY = 0, gkBox = false, sprHold = false, sprDrag = false, stam = 100, exh = false, stDelay = 0, boostCd = 0, lastTap = 0, lobT = 0, bombT = 0, skT = 0, skId = '', ghostT = 0, kkT = 0, kcont = false, pend = null, chg = null, rel = null, stLast = -1, exLast = null, drT = [0, 0], lastStep = 0, lfa = 0, shake = 0, rolT = 0, rolA = 0, rolD = 1, cbOn = true, tkHit = [], stk = [0, 0], pBtn = false, kkW = 0, kkK = null, kPrev = null, dragX = 0, dragId = null;
@@ -9988,7 +10106,13 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
     bJ.addEventListener('pointerdown', e => { e.preventDefault(); headJump(); });
     bBt.addEventListener('pointerdown', e => { e.preventDefault(); poke(); });
     document.getElementById('flow').addEventListener('pointerdown', () => activateFlow());
-    document.getElementById('sp2').addEventListener('pointerdown', () => specialPass());
+    const sp2B = document.getElementById('sp2'), flSp = document.getElementById('sp');
+    let spX = 0, sp2Id = null;
+    [flSp, sp2B].forEach(b => {
+        b.addEventListener('pointerdown', e => { spX = e.clientX; spDx = 0; try { b.setPointerCapture(e.pointerId); } catch (_) { } if (b === sp2B) sp2Id = e.pointerId; });
+        b.addEventListener('pointermove', e => { if (b.hasPointerCapture(e.pointerId)) spDx = e.clientX - spX; });
+    });
+    sp2B.addEventListener('pointerup', e => { if (e.pointerId !== sp2Id) return; sp2Id = null; const d = e.clientX - spX; spDx = 0; if (flowT > 0 && spP <= 0 && !(P.fall > 0) && !(P.out > 0) && on) { if (cur === 'GK') specialPass(); else { spDx = d; goldenPass(); } } });
     const spEl0 = document.getElementById('sp');
     spEl0.addEventListener('pointerdown', () => specialDown());
     ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => spEl0.addEventListener(n, () => chargeRelease('super')));
@@ -10265,6 +10389,7 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
     function showKick(n) { if (NET.role === 'host' && n !== 'SEM BOLA' && NET.evq.length < 24)
         NET.evq.push(['k', n]); knEl.textContent = n; knEl.style.opacity = 1; clearTimeout(knTm); knTm = setTimeout(() => { knEl.style.opacity = 0; }, 1000); }
     function doKick(pd) {
+        marcaChute(P, pd.k);
         if (pd.k === 'shoot') {
             let K = pd.K;
             if (lobT > 0) {
@@ -10346,15 +10471,18 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
         P.fx = (mate.x - P.x) / d;
         P.fz = (mate.z - P.z) / d;
     }
-    spP = 6; kick(26, .4, true, { name: 'PASSE DOURADO', power: 26, lift: .4, sp: 0, dip: 0 }); B.vx *= 1.35; B.vz *= 1.35; B.gold = 2.5; B.tg = mate || null; showKick('PASSE DOURADO'); sfx('kick'); }
+    spP = 6; kick(26, .4, true, { name: 'PASSE DOURADO', power: 26, lift: .4, sp: 0, dip: 0 }); B.vx *= 1.35; B.vz *= 1.35; B.gold = 2.5; B.tg = mate || null; B.cv = spCurve(); if (!mate) B.sp = B.cv * 1.3; showKick('PASSE DOURADO'); sfx('kick'); }
     function specialDown() { if (flowT <= 0 || spC > 0 || P.fall > 0 || P.out > 0 || !on)
-        return; if (cur === 'GK') { if (!NET.role && resetT <= 0) { gks.sup = 5; spC = 8; showKick('SUPER DEFESA'); buzz(25); } return; } chargeStart('super'); }
+        return; if (cur === 'GK') { if (!NET.role && resetT <= 0) { gks.sup = 5; spC = 8; showKick('SUPER DEFESA'); buzz(25); } return; } spDx = 0; chargeStart('super'); }
     function specialPass() { if (flowT <= 0 || spP > 0 || P.fall > 0 || P.out > 0 || !on)
         return; if (cur === 'GK') { if (!NET.role && gkThrow()) spP = 5; return; } goldenPass(); }
+    // curva do FLOW: arraste o botão especial para os lados (ou use o joystick)
+    let spDx = 0;
+    function spCurve() { const v = Math.abs(spDx) > 12 ? spDx / 60 : ks()[0]; return Math.abs(v) < .2 ? 0 : Math.max(-1, Math.min(1, v)); }
     function superKind(t) { const f = Math.min(1, .3 + t / 1.4 * .7); const K = { name: 'SUPER CHUTE', power: 44 + f * 16, lift: .9, sp: 0, dip: 0, spread: 0, sup: true }; if (t > 1.8) {
         K.spread = .2;
         K.name = 'SUPER CHUTE (TORTO)';
-    } return K; }
+    } K.sp = spCurve() * 1.3; return K; }
     function stunNear(r, t) { if (flowT > 0) {
         r *= 1.25;
         t *= 1.3;
@@ -10609,7 +10737,7 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
             B.vx = P.vx + gx * k;
             B.vz = P.vz + gz * k;
         }
-        skStick = id === 'chapeu' || id === 'carretilha' ? 1.6 : 1.2; });
+        skStick = id === 'chapeu' || id === 'carretilha' ? 1.6 : 1.2; marcaDrible(P); });
         sfx('pass');
         skPunch = 1;
         ev(dd * .4, () => puff(P.x - P.fx * .5, P.z - P.fz * .5));
@@ -11096,20 +11224,21 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
         return; if (navigator.vibrate)
         buzz(8); cbToks.push(t); if (cbToks.length > 5)
         cbToks.shift(); cbT = 0; tryCombo(); const a = drb.querySelector('.' + t); a.classList.add('f'); setTimeout(() => a.classList.remove('f'), 170); drpEl.classList.remove('go'); void drpEl.offsetWidth; drpEl.classList.add('go'); }
-    let dgT = 0, dgMv = false, tapI = 0;
+    let dgT = 0, dgMv = false, tapI = 0, dgLast = null, dgAt = 0;
     const dnmEl = document.getElementById('dnm');
     function dvPrev(t) { drb.querySelectorAll('i.pv').forEach(i => i.classList.remove('pv')); if (t) {
         const a = drb.querySelector('i.' + t);
         if (a)
             a.classList.add('pv');
     } }
-    drb.addEventListener('pointerdown', e => { dgId = e.pointerId; dgx = e.clientX; dgy = e.clientY; dgT = performance.now(); dgMv = false; try {
+    drb.addEventListener('pointerdown', e => { dgId = e.pointerId; dgx = e.clientX; dgy = e.clientY; dgT = performance.now(); dgMv = false; dgLast = null; try {
         drb.setPointerCapture(e.pointerId);
     }
     catch (_) { typeof ngErr === 'function' && ngErr(_); } drb.classList.add('act'); dlnSet(0, 0); if (navigator.vibrate)
         buzz(6); });
     drb.addEventListener('pointermove', e => { if (e.pointerId !== dgId)
-        return; const dx = e.clientX - dgx, dy = e.clientY - dgy, l = Math.hypot(dx, dy), q = l > 26 ? 26 / l : 1; dkEl.style.transform = 'translate(' + (dx * q) + 'px,' + (dy * q) + 'px)'; dlnSet(Math.min(l, 34), Math.atan2(dy, dx)); const dtk2 = l > 7 ? (Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : (dy > 0 ? 'D' : 'U')) : null; dvPrev(dtk2); if (l > 12) {
+        return; const dx = e.clientX - dgx, dy = e.clientY - dgy, l = Math.hypot(dx, dy), q = l > 26 ? 26 / l : 1; dkEl.style.transform = 'translate(' + (dx * q) + 'px,' + (dy * q) + 'px)'; dlnSet(Math.min(l, 34), Math.atan2(dy, dx)); const dtk2 = l > 7 ? (Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : (dy > 0 ? 'D' : 'U')) : null; dvPrev(dtk2); if (dtk2 && (dtk2 !== dgLast ? l > 22 : l > 48 && performance.now() - dgAt > 250)) {
+        dgLast = dtk2; dgAt = performance.now();
         dgMv = true;
         pushTok(dtk2);
         dgx = e.clientX;
@@ -11125,7 +11254,7 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
             dkEl.style.transform = '';
             dlnSet(0, 0);
             dvPrev(null);
-            if (n === 'pointerup' && !dgMv && performance.now() - dgT < 260 && on && !chg && kkT <= 0) {
+            if (n === 'pointerup' && !dgMv && performance.now() - dgT < 600 && on && !chg && kkT <= 0) {
                 const list = trial ? [trial] : EQ.d;
                 let ok = false;
                 if (list.length) {
@@ -11251,6 +11380,7 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
     const SOLTO = { joy: 20, acc: 9.5, accSpr: 7.5, accPes: 11, idle: 7, rev: 1.25, face: 12, yaw: 13, botK: 7.5, botN: 5.2, botTurnM: 7.5, botTurnI: 5 };
     // visual da bola, partículas e efeitos (usado pelo update e pelo convidado online)
     function visTail(dt) {
+        placarPontos();
         dustUp(dt);
         cfUpd(dt);
         cheerUpd(dt);
@@ -11505,9 +11635,9 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
                 B.tg = null;
             }
             else {
-                const v = Math.min(30, 10 + d * 4);
-                B.vx = dx / d * v;
-                B.vz = dz / d * v;
+                const v = Math.min(30, 10 + d * 4), a = (B.cv || 0) * .9 * Math.min(1, d / 10), c = Math.cos(a), sn = Math.sin(a);
+                B.vx = (dx * c - dz * sn) / d * v;
+                B.vz = (dx * sn + dz * c) / d * v;
                 B.vy = 0;
                 B.y = BR + .02;
                 B.sp = 0;
@@ -11785,82 +11915,6 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
         }
         const cd0 = Math.hypot(B.x - P.x, B.z - P.z);
         const fwd = ((B.x - P.x) * P.fx + (B.z - P.z) * P.fz) / (cd0 || 1), tq = EQ.p.includes('tecnica'), al = (P.vx * P.fx + P.vz * P.fz) / (sp || 1), st = Math.max(.92, Math.min(1, (fwd + .6) / .9));
-        if (cd0 < (tq ? 3 : 2.7) && sp > 1.2 && al > .3 && B.y < .8 && holdT <= 0 && resetT <= 0 && P.cd <= 0 && tkT <= 0 && dvT <= 0 && !gkBox && A.mag <= 0 && !(P.fall > 0) && !(P.out > 0)) {
-            const rel = (B.x - P.x) * P.fx + (B.z - P.z) * P.fz, stp = Math.floor(PA.ph / Math.PI);
-            if (stp !== lastStep) {
-                lastStep = stp;
-                if (rel > .2 && rel < 1.7 && cd0 < 1.8) {
-                    touch(0, 'P');
-                    const v = sp * (tq ? 1.02 : 1.04) + (tq ? .15 : .25);
-                    tchT = tq ? .16 : .22;
-                    B.vx = P.fx * v + (P.vx - P.fx * sp) * .7;
-                    B.vz = P.fz * v + (P.vz - P.fz * sp) * .7;
-                    const ft = stp & 1; // 0 = pé direito, 1 = pé esquerdo
-                    footS = ft ? 1 : -1; // a bola sai na direção do outro pé
-                    const lv = (footS * .16 - ((B.x - P.x) * -P.fz + (B.z - P.z) * P.fx)) * 3;
-                    B.vx += -P.fz * lv;
-                    B.vz += P.fx * lv;
-                    PA.tf = ft;
-                    PA.tc = .16;
-                }
-            }
-            const lx0 = -P.fz, lz0 = P.fx, sd0 = Math.sign((B.x - P.x) * lx0 + (B.z - P.z) * lz0) || 1, bh = fwd < .3, ah = .45 + Math.min(.1, Math.max(0, sp - 3) * .03), gx = bh ? P.x + P.fx * .95 + lx0 * sd0 * .4 : P.x + P.fx * ah + lx0 * footS * .16, gz = bh ? P.z + P.fz * .95 + lz0 * sd0 * .4 : P.z + P.fz * ah + lz0 * footS * .16, cu = 1 + Math.max(0, cd0 - 1.45) * 4, soft = bh || cd0 > 1.6 ? 1 : 1 - .7 * Math.min(1, tchT / .2), kk = (tq ? 27 : 23) * cu * soft * (bh ? 1.8 : 1);
-            tchT = Math.max(0, tchT - dt);
-            B.vx += ((gx - B.x) * kk - (B.vx - P.vx) * 13.5 * soft) * st * 1.15 * dt;
-            B.vz += ((gz - B.z) * kk - (B.vz - P.vz) * 13.5 * soft) * st * 1.15 * dt;
-            const lx = -P.fz, lz = P.fx, rvl = (B.vx - P.vx) * lx + (B.vz - P.vz) * lz, lat = (B.x - P.x) * lx + (B.z - P.z) * lz, ac = bh ? 0 : -((lat - footS * .16) * 18 + rvl * 8) * soft * dt;
-            B.vx += lx * ac;
-            B.vz += lz * ac;
-        }
-        {
-            const fa = Math.atan2(P.fz, P.fx);
-            let df = fa - lfa;
-            df = wrapA(df);
-            lfa = fa;
-            const turn = Math.abs(df) / Math.max(dt, .001);
-            cutCd -= dt;
-            if (turn > 2.4 && cutCd <= 0 && cd0 < 1.75 && sp > 1.2 && B.y < .8 && holdT <= 0 && resetT <= 0 && P.cd <= 0 && tkT <= 0 && !gkBox && A.mag <= 0 && ((B.x - P.x) * P.fx + (B.z - P.z) * P.fz) > -.3) {
-                const tec = EQ.p.includes('tecnica'), tv = Math.max(sp, 3) * .92 + .7, q = tec ? .92 : .85;
-                B.vx += (P.fx * tv + (P.x + P.fx * 1.05 - B.x) * 3.5 - B.vx) * q;
-                B.vz += (P.fz * tv + (P.z + P.fz * 1.05 - B.z) * 3.5 - B.vz) * q;
-                touch(0, 'P');
-                cutCd = tec ? .14 : .18;
-                tchT = .18;
-                PA.tf = (B.x - P.x) * -P.fz + (B.z - P.z) * P.fx > 0 ? 0 : 1;
-                PA.tc = .16;
-            }
-            const brk = (spB - sp) / Math.max(dt, .001);
-            spB = sp;
-            if (brk > 7 && cd0 < 1.75 && fwd > .2 && B.y < .6 && lastTouch === 0 && holdT <= 0 && resetT <= 0 && !chg && !rel && kkT <= 0 && P.cd <= 0 && tkT <= 0 && !gkBox && !(P.fall > 0)) {
-                const kq = 1 - Math.exp(-10 * dt);
-                B.vx += (P.vx - B.vx) * kq;
-                B.vz += (P.vz - B.vz) * kq;
-                if (!(PA.tc > 0)) {
-                    PA.tf = (B.x - P.x) * -P.fz + (B.z - P.z) * P.fx > 0 ? 0 : 1;
-                    PA.tc = .16;
-                }
-            }
-            if (cd0 < 1.9 && B.y < .9 && holdT <= 0 && resetT <= 0 && P.cd <= 0 && tkT <= 0 && !gkBox) {
-                const bs = Math.hypot(B.vx, B.vz);
-                if (bs > 4 && bs < 17 && ((B.vx * (P.x - B.x) + B.vz * (P.z - B.z)) > 0)) {
-                    const kq = 1 - Math.exp(-12 * dt);
-                    B.vx += (P.vx - B.vx) * kq;
-                    B.vz += (P.vz - B.vz) * kq;
-                }
-            }
-        }
-        // depois do drible a bola continua no pé: acompanha o jogador até ele chutar, passar ou um adversário chegar
-        if (skStick > 0 && !chg && kkT <= 0 && !rel && resetT <= 0 && holdT <= 0 && !setP && !gkBox && !(P.fall > 0) && !(P.out > 0) && tkT <= 0 && jmpT <= 0 && A.mag <= 0 && cd0 < 12 && !bots.some(o => o.team === 1 && !o.k && Math.hypot(o.x - B.x, o.z - B.z) < 1.3)) {
-            const far = cd0 > 3, rd = .6 + .16 * Math.abs(Math.sin(PA.ph)) * Math.min(1, sp / 4), gq = Math.min(1, (far ? 5 : 7.5) * dt), vq = Math.min(1, (far ? 6 : 12) * dt);
-            B.x += (P.x + P.fx * rd - B.x) * gq;
-            B.z += (P.z + P.fz * rd - B.z) * gq;
-            B.vx += (P.vx - B.vx) * vq;
-            B.vz += (P.vz - B.vz) * vq;
-            if (B.y <= BR + .05) {
-                B.y = BR;
-                B.vy = Math.min(B.vy, 0);
-            }
-        }
         // domínio de bola: bola vindo forte na direção do jogador (peito, coxa ou pé conforme a altura)
         ctW -= dt;
         if (ctCd <= 0 && cd0 < 2.2 && B.y < 1.9 && lastTouch !== 0 && resetT <= 0 && holdT <= 0 && kkT <= 0 && !chg && !gkBox && A.mag <= 0 && dvT <= 0 && tkT <= 0 && !(P.fall > 0) && !(P.out > 0) && (!setP || setP.team === 0)) {
@@ -11963,9 +12017,43 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
         if (NET.role === 'host')
             netHostTick(dt);
         cullBots();
+        // condução do anfitrião
+        {
+            const agora = performance.now();
+            bots.forEach(b => { if (b.stun > 0 || b.slide || b.out > 0) b.carry = false; });
+            hist.push([agora, B.x, B.z]);
+            while (hist.length && agora - hist[0][0] > 300) hist.shift();
+            const dist = distB(P), vel = Math.hypot(P.vx, P.vz), rv = Math.hypot(B.vx - P.vx, B.vz - P.vz);
+            const rivais = bots.filter(o => o.team === 1 && !o.k && !(o.out > 0) && !(o.stun > 0));
+            const livre = !chg && !rel && kkT <= 0 && skT <= 0 && tkT <= 0 && pokeT <= 0 && jmpT <= 0 && dvT <= 0 && P.cd <= 0 && A.mag <= 0 && resetT <= 0 && holdT <= 0 && !setP && !waitT && !gkBox && !(P.fall > 0) && !(P.out > 0) && B.y < .6;
+            if (carry) {
+                if (!livre || lastTouch !== 0 || dist > 2.6 || rv > 11)
+                    carry = false;
+                else if (agora > ganhou + PROTEGE && rivais.some(o => distB(o) < ROUBO)) {
+                    carry = false;
+                    trava = agora + TRAVA;
+                }
+            }
+            else if (livre && agora > trava && vel > .6 && !temDono(P)) {
+                const normal = dist < ALCANCE && rv < 9 && bots.every(b => b.team !== 0 || b.k || b.out > 0 || distB(b) > dist) && rivais.every(o => o.trava > agora || distB(o) > dist + .05);
+                const posDrible = skStick > 0 && dist < 4 && !rivais.some(o => distB(o) < 1.05);
+                if (normal || posDrible) {
+                    touch(0, 'P');
+                    carry = true;
+                    ganhou = agora;
+                }
+            }
+            if (carry) {
+                const n = grudaBola(P.x, P.z, P.fx, P.fz, P.vx, P.vz, PA.ph, dt);
+                if (n !== lastStep) {
+                    lastStep = n;
+                    touch(0, 'P');
+                }
+            }
+        }
         // visual
         pm.userData.tir = exh && !(P.fall > 0);
-        pm.userData.dr = (Math.hypot(B.x - P.x, B.z - P.z) < 1.7 && B.y < .7 && Math.hypot(P.vx, P.vz) > 1.3 && !chg && kkT <= 0 && tkT <= 0 && skT <= 0 && !(P.fall > 0)) ? 1 : 0;
+        pm.userData.dr = carry && Math.hypot(P.vx, P.vz) > .6 ? 1 : 0;
         if (chg && kkT <= 0 && !gkBox) {
             const ya = camA + (chg.k === 'pass' ? psYaw() : shYaw());
             P.fx = Math.cos(ya);
@@ -12176,6 +12264,7 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
                         touch(1, o);
                         o.side = -(o.side || 1);
                         NET.lb = { o: o, t: 0, fx: fx, fz: fz, id: id, sd: o.side, dur: dur };
+                        marcaDrible(o);
                         o.lbAte = performance.now() + dur * 1000 + 400;
                         o.nax = ['D:' + id + ':' + o.side, performance.now(), dur * 1000];
                         showKick(DR[id].n.toUpperCase());
@@ -12184,7 +12273,14 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
                 }
                 o.nax = a.k === 'jump' ? ['Pulo', performance.now(), 620] : a.k === 'poke' ? ['Bote', performance.now(), 280] : 0;
                 if (a.k === 'jump') { if (bd < 2.2 && B.y > .8) { touch(1, o); B.vx = fx * 13 * turbo; B.vz = fz * 13 * turbo; B.vy = 1.5; sfx('kick'); } }
-                else if (bd < 1.9 && B.y < 1) { touch(1, o); if (a.k === 'poke') { B.vx = fx * 9; B.vz = fz * 9; } else { o.side = -(o.side || 1); B.vx = o.vx + fx * 4 - fz * 4 * o.side; B.vz = o.vz + fz * 4 + fx * 4 * o.side; showKick('DRIBLE'); } }
+                else if (a.k === 'poke') {
+                    const agora = performance.now(), antes = hist.find(h => agora - h[0] <= 150);
+                    const pega = (x, z) => { const d = Math.hypot(x - o.x, z - o.z); return d < .8 || (d < 1.45 && (x - o.x) * fx + (z - o.z) * fz > 0); };
+                    if (B.y < 1 && !(carry && agora < ganhou + PROTEGE) && (pega(B.x, B.z) || (antes && pega(antes[1], antes[2])))) {
+                        touch(1, o); carry = false; trava = agora + TRAVA; B.vx = fx * 9; B.vz = fz * 9;
+                    }
+                }
+                else if (bd < 1.45 && B.y < 1) { touch(1, o); if (a.k === 'poke') { B.vx = fx * 9; B.vz = fz * 9; } else { o.side = -(o.side || 1); B.vx = o.vx + fx * 4 - fz * 4 * o.side; B.vz = o.vz + fz * 4 + fx * 4 * o.side; showKick('DRIBLE'); } }
                 o.cd = .45;
                 continue;
             }
@@ -12202,6 +12298,7 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
             const p = Math.max(0, Math.min(1, +a.p || 0)), ax = +a.ax || fx, az = +a.az || fz, al = Math.hypot(ax, az) || 1, dx = ax / al, dz = az / al;
             touch(1, o);
             if (NET.lb && NET.lb.o === o) NET.lb = null;
+            marcaChute(o, a.k);
             if (a.k === 'shoot') {
                 const pw = (9 + 15 * p) * turbo;
                 B.vx = dx * pw;
@@ -12243,22 +12340,33 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
             }
         }
         // condução: a bola colada no pé enquanto ele corre; contato simples quando parado
-        if (live && ghostT <= 0 && o.cd <= 0 && o.bd < 1.9 && B.y < .7 && Math.hypot(B.vx - o.vx, B.vz - o.vz) < 9 && !o.slide) {
-            if (spd > .4) {
-                touch(1, o);
-                const rd = .7 + .18 * Math.max(0, Math.sin((o.m.userData.a || PA).ph)), tx = o.x + fx * rd + o.vx * .1, tz = o.z + fz * rd + o.vz * .1, kk = 1 - Math.exp(-9 * dt);
-                B.vx += (o.vx + (tx - B.x) * 6 - B.vx) * kk;
-                B.vz += (o.vz + (tz - B.z) * 6 - B.vz) * kk;
-            }
-            else if (o.bd < .8) {
-                touch(1, o);
-                const nx = (B.x - o.x) / (o.bd || 1), nz = (B.z - o.z) / (o.bd || 1), rv = (B.vx - o.vx) * nx + (B.vz - o.vz) * nz;
-                if (rv < 0) {
-                    B.vx -= 1.3 * rv * nx;
-                    B.vz -= 1.3 * rv * nz;
+        {
+            const agora = performance.now(), dist = distB(o), rv = Math.hypot(B.vx - o.vx, B.vz - o.vz);
+            const base = live && ghostT <= 0 && o.cd <= 0 && B.y < .6 && !o.slide && !o.k;
+            const rivais = bots.filter(z => z.team !== o.team && !z.k && !(z.out > 0) && !(z.stun > 0));
+            const eu = o.team !== 0 && !(P.fall > 0) && !(P.out > 0);
+            if (o.carry) {
+                if (!base || lastTouch !== o.team || dist > 2.6 || rv > 11)
+                    o.carry = false;
+                else if (agora > o.ganhou + PROTEGE && ((eu && distB(P) < ROUBO) || rivais.some(z => distB(z) < ROUBO))) {
+                    o.carry = false;
+                    o.trava = agora + TRAVA;
                 }
+            }
+            else if (base && agora > (o.trava || 0) && !temDono(o) && spd > .6 && dist < ALCANCE && rv < 9 && bots.every(b => b === o || b.team !== o.team || b.k || b.out > 0 || distB(b) > dist) && (o.team !== 0 || distB(P) > dist) && (!eu || trava > agora || distB(P) > dist + .05) && rivais.every(z => distB(z) > dist + .05)) {
+                if (touch(o.team, o)) { o.carry = true; o.ganhou = agora; }
+            }
+            if (o.carry) {
+                const n = grudaBola(o.x, o.z, fx, fz, o.vx, o.vz, (o.m.userData.a || PA).ph, dt);
+                if (n !== o.passo) { o.passo = n; touch(o.team, o); }
+            }
+            else if (base && !temDono(o) && spd <= .6 && dist < .8 && rv < 9) {
+                // parado: a bola só encosta no corpo
+                touch(o.team, o);
+                const nx = (B.x - o.x) / (dist || 1), nz = (B.z - o.z) / (dist || 1);
                 B.x = o.x + nx * .65;
                 B.z = o.z + nz * .65;
+                B.vx = o.vx; B.vz = o.vz;
             }
         }
         o.m.userData.dr = (o.bd < 1.7 && B.y < .7 && spd > 1.3) ? 1 : 0;
@@ -12288,7 +12396,7 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
         bots.forEach(o => { const u = o.m.userData, r = [o.team + o.role, nq(o.x), nq(o.z), nq(o.ry || 0), nq(o.vx), nq(o.vz), o.out > 0 ? 1 : 0]; for (const k of NET_UD)
             r.push(NET_T[k] ? (u[k] > 0 ? nq(u[k]) : 0) : (u[k] | 0)); r.push(u.nax || 0); ent.push(r); });
         const rb = NET.rb;
-        netSend({ t: 's', n: ++NET.seq, ts: performance.now(), tl: nq(tl), sc: sc.slice(), g: nq(Math.max(0, gateT)), w: botWait > 0 ? 1 : 0, rs: NET.rs, B: [nq(B.x), nq(B.y), nq(B.z), nq(B.vx), nq(B.vy), nq(B.vz)], a: ent, st: rb ? [Math.round(rb.st), rb.exh ? 1 : 0] : [100, 0], e: NET.evq.splice(0) });
+        netSend({ t: 's', pt: [P.pt || 0, (rb && rb.pt) || 0, rb && rb.aviso && performance.now() - rb.aviso[1] < 1800 ? rb.aviso[0] : ''], n: ++NET.seq, ts: performance.now(), tl: nq(tl), sc: sc.slice(), g: nq(Math.max(0, gateT)), w: botWait > 0 ? 1 : 0, rs: NET.rs, B: [nq(B.x), nq(B.y), nq(B.z), nq(B.vx), nq(B.vy), nq(B.vz)], a: ent, st: rb ? [Math.round(rb.st), rb.exh ? 1 : 0] : [100, 0], e: NET.evq.splice(0) });
     }
     // ---------- CONVIDADO ----------
     function netGotSnap(d) {
@@ -12316,6 +12424,11 @@ if (window.NG_SERVER && window.fetch) fetch(window.NG_SERVER.replace(/^ws/, 'htt
         NET.rcv = performance.now();
         if (gap > 600)
             NET.buf.length = 0; // depois de um engasgo, vai direto ao estado atual
+        if (d.pt) {
+            if (d.pt[2] && d.pt[2] + d.pt[1] !== NET.chave) NET.aviso = [d.pt[2], performance.now()];
+            NET.chave = d.pt[2] + d.pt[1];
+            NET.pt = d.pt;
+        }
         NET.buf.push(d);
         if (NET.buf.length > 12)
             NET.buf.shift();
