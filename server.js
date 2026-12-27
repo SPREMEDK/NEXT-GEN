@@ -12,7 +12,67 @@ const rooms = new Map(); // código -> { code, v, max, host, guests: Map(slot ->
 // jogadores = vagas ocupadas, incluindo as reservadas para reconexão
 const players = () => { let n = 0; rooms.forEach(r => { n += 1 + r.guests.size; }); return n; };
 
+// ---------- contas na nuvem (banco Upstash; sem as variáveis, fica desligado) ----------
+const DB_URL = process.env.UPSTASH_REDIS_REST_URL, DB_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
+const db = async (...cmd) => {
+  const r = await fetch(DB_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + DB_TOKEN }, body: JSON.stringify(cmd) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error);
+  return j.result;
+};
+const sha = t => crypto.createHash('sha256').update(t).digest('hex');
+const chave = (senha, sal) => crypto.scryptSync(senha, sal, 32).toString('hex');
+const erros = new Map(); // tentativas erradas por conta (zera a cada 10 minutos)
+setInterval(() => erros.clear(), 10 * 60 * 1000).unref();
+let novas = 0; // limite de contas novas por hora
+setInterval(() => { novas = 0; }, 60 * 60 * 1000).unref();
+
+async function conta(q) {
+  const nick = String(q.nick || '').toUpperCase().slice(0, 12), senha = String(q.senha || ''), token = String(q.token || '');
+  if (!nick || (q.op !== 'salvar' && q.op !== 'baixar')) return [400, 'Pedido inválido'];
+  if ((erros.get(nick) || 0) >= 8) return [429, 'Muitas tentativas. Espere 10 minutos.'];
+  const k = 'ng:conta:' + nick, bruto = await db('GET', k);
+  let c = bruto ? JSON.parse(bruto) : null;
+  const porToken = !!(c && token && c.t.includes(sha(token)));
+  if (c && !porToken && (!senha || chave(senha, c.sal) !== c.h)) {
+    erros.set(nick, (erros.get(nick) || 0) + 1);
+    return [403, 'Senha da nuvem incorreta'];
+  }
+  if (!c) {
+    if (q.op === 'baixar') return [404, 'Não há nada salvo para esse nick'];
+    if (senha.length < 6) return [400, 'A senha da nuvem precisa de 6 caracteres ou mais'];
+    if (++novas > 30) return [429, 'Muitas contas novas agora. Tente mais tarde.'];
+    const sal = crypto.randomBytes(16).toString('hex');
+    c = { sal, h: chave(senha, sal), t: [], d: null };
+  }
+  let novo;
+  if (!porToken) { novo = crypto.randomBytes(24).toString('hex'); c.t = [...c.t, sha(novo)].slice(-5); }
+  if (q.op === 'salvar') {
+    if (typeof q.dados !== 'string' || q.dados.length > 100000) return [400, 'Dados inválidos'];
+    c.d = q.dados;
+  }
+  if (q.op === 'salvar' || novo) await db('SET', k, JSON.stringify(c));
+  return [200, null, { token: novo, dados: q.op === 'baixar' ? c.d : undefined }];
+}
+
+function nuvem(req, res) {
+  const cab = { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' };
+  const fim = (s, o) => { if (res.writableEnded) return; res.writeHead(s, cab); res.end(JSON.stringify(o)); };
+  if (req.method === 'OPTIONS') return fim(200, {});
+  if (req.method !== 'POST') return fim(405, { erro: 'Use POST' });
+  if (!DB_URL || !DB_TOKEN) return fim(503, { erro: 'Nuvem não configurada no servidor' });
+  let corpo = '';
+  req.on('data', d => { corpo += d; if (corpo.length > 150000) req.destroy(); });
+  req.on('end', async () => {
+    try {
+      const [s, erro, extra] = await conta(JSON.parse(corpo));
+      fim(s, erro ? { erro } : extra);
+    } catch (e) { console.error(e.message); fim(500, { erro: 'Falha no banco de dados' }); }
+  });
+}
+
 const server = http.createServer((req, res) => {
+  if (req.url === '/nuvem') return nuvem(req, res);
   if (req.url === '/' || req.url === '/health') {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'access-control-allow-origin': '*' });
     res.end('NEXT GEN server ok - salas: ' + rooms.size + ' - jogadores: ' + players() + '/' + MAX_PLAYERS);
