@@ -3450,9 +3450,6 @@ body.hedit #sp:empty::before {
   background:rgba(0,0,0,.45);
   white-space:nowrap;
 }
-#xh[data-lv="0"] { --lc:#9be7ff; }
-#xh[data-lv="1"] { --lc:#ffe08a; }
-#xh[data-lv="2"] { --lc:#ff9f1c; }
 #xh.near { background:#00e5ff; box-shadow:0 0 0 2px rgba(0,0,0,.75),0 0 8px 2px rgba(0,229,255,.6); }
 #xh.pw { background:#ff7a1a; box-shadow:0 0 0 2px rgba(0,0,0,.75),0 0 8px 2px rgba(255,122,26,.6); }
 
@@ -4063,6 +4060,14 @@ html body #menu #pg0 #hrr>.sec{font-size:13px}
 #xh.rm::after{left:calc(50% + var(--ex,0)*9px);top:calc(50% + var(--ey,0)*9px);width:6px;height:6px;margin:-3px 0 0 -3px;box-shadow:0 0 0 1px rgba(0,0,0,.85)}
 #xh.rm.pass::after{left:50%;top:calc(100% + 7px);width:0;height:0;margin:0 0 0 -5px;border-left-width:5px;border-right-width:5px;border-top-width:7px;box-shadow:none}
 </style>
+<style>
+/* ===== BOTÃO DE CHUTE E MIRA ===== */
+#drs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start;width:100%}
+#fls,#flx{display:flex;flex-direction:column;flex-wrap:nowrap;gap:8px}
+#shoot{background:radial-gradient(circle closest-side,#ffb547 0,#ff6a1f 76%,rgba(0,0,0,.6) 78% 82%,transparent 84%),conic-gradient(var(--c,#fff) calc(var(--p,0)*360deg),rgba(255,255,255,.28) 0)!important;color:#fff;font-weight:900;text-transform:uppercase;text-shadow:0 1px 3px rgba(0,0,0,.7)}
+#xh.rm{width:28px;height:28px;margin:-14px 0 0 -14px;border-width:2px}
+#xh.rm::before{top:-7px;left:-7px;right:-7px;bottom:-7px;-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 4px),#000 calc(100% - 3.5px));mask:radial-gradient(farthest-side,transparent calc(100% - 4px),#000 calc(100% - 3.5px))}
+</style>
 </head>
  <body class="nohud">
   <div id="lg" style="display:flex;position:fixed;inset:0;z-index:9999;background:radial-gradient(circle at 50% 30%,#173a6b,#060d1c);align-items:center;justify-content:center;overflow:auto;font-family:system-ui;color:#fff">
@@ -4297,13 +4302,13 @@ html body #menu #pg0 #hrr>.sec{font-size:13px}
         <div class="lbl">
          O FLOW enche com jogadas (dribles, passes, carrinhos, gols) e com o tempo. Com a barra cheia, toque no botão FLOW (PC: G). Dura 12 s. No FLOW: chutes mais fortes e precisos (mira assistida), passes mais certeiros, dribles com recarga menor e bola mais protegida, e mais velocidade e fôlego. Só durante o FLOW a habilidade escolhida fica disponível (PC: X).
         </div>
-        <div id="fls">
-        </div>
-        <div class="lbl">
+        <div class="skcols">
+<div><div class="lbl">Habilidades de FLOW</div><div id="fls"></div></div>
+<div><div class="lbl">
          Passiva de FLOW (escolha 1): age sozinha, só enquanto o FLOW está ativo
-        </div>
-        <div id="flx">
-        </div>
+        </div><div id="flx">
+        </div></div>
+</div>
         <div class="hint">
          Arrancada: fôlego cheio e um pique a cada 5 s de corrida. Onda de choque: atordoa adversários muito próximos a cada 6 s. Ímã dourado: puxa a bola solta por perto a cada 5 s.
         </div>
@@ -7306,8 +7311,21 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
     }
     const _cA = new THREE.Color(), _cY = new THREE.Color(0xffe14a), _cO = new THREE.Color(0xff6a1a);
     let fullBz = false, aimTick = 0;
+    // ===== BOTÃO DE CHUTE =====
+    const shBtn = document.getElementById('shoot');
+    let shHeld = false;
+    shBtn.addEventListener('pointerdown', () => { shHeld = true; });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => shBtn.addEventListener(n, () => { shHeld = false; }));
+    // toque cancelado pelo sistema não dispara chute
+    shBtn.addEventListener('pointercancel', () => { if (chg && chg.k === 'shoot') chg = null; }, true);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { shHeld = false; chg = null; } });
     function aimUpd() {
         fxUpd(1 / 60);
+        if (shHeld && !chg && !gkBox && on && hasBall()) // segurou antes da bola chegar
+            chargeStart('shoot');
+        const cp = chg && chg.k === 'shoot' ? Math.min(1, chg.t / RM.carga) : 0;
+        shBtn.style.setProperty('--p', cp.toFixed(3));
+        shBtn.style.setProperty('--c', cp >= 1 ? '#fff36b' : '#fff');
         if (chg && chg.k === 'shoot') {
             if (chg.t >= RM.carga && !fullBz) {
                 fullBz = true;
@@ -7422,7 +7440,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         xh.classList.toggle('pw', A.pw > 0 || bombT > 0);
         C.updateMatrixWorld();
         const ay = camA;
-        _v.set(P.x + Math.cos(ay) * 14, [2.8, 5, 8][aimLvl] + Math.tan(camP) * 14, P.z + Math.sin(ay) * 14).project(C);
+        _v.set(P.x + Math.cos(ay) * 14, 5 + Math.tan(camP) * 14, P.z + Math.sin(ay) * 14).project(C);
         if (_v.z < 1) {
             const tx = (_v.x * .5 + .5) * window.innerWidth, ty = (-_v.y * .5 + .5) * window.innerHeight;
             if (!xh._on) {
@@ -8594,6 +8612,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
     }
     let tchT = 0; // logo após cada toque a bola rola mais solta
     let ctCd = 0, ctK = 0, ctW = 0; // domínio de bola: recarga, tipo (1 peito · 2 coxa · 3 pé) e janela de amortecimento
+    const CAM_ALTO = .6; // quanto a câmera/mira pode subir (maior = chute mais alto)
     let rmSolto = false, rmVolta = 0, spP = 0, sIx = 0, sIz = 0, cur = 'ATA', fmtNow = '5v5', holdT = 0, dvT = 0, gkCd = 0, tkT = 0, tkCd = 0, lastDir = [0, 0], camA = 0, camP = 0, dragY = 0, gkBox = false, sprHold = false, sprDrag = false, stam = 100, exh = false, stDelay = 0, boostCd = 0, lastTap = 0, lobT = 0, bombT = 0, skT = 0, skId = '', ghostT = 0, kkT = 0, kcont = false, pend = null, chg = null, rel = null, stLast = -1, exLast = null, drT = [0, 0], lastStep = 0, lfa = 0, shake = 0, rolT = 0, rolA = 0, rolD = 1, cbOn = true, tkHit = [], stk = [0, 0], pBtn = false, kkW = 0, kkK = null, kPrev = null, dragX = 0, dragId = null;
     const DFS = [['Fácil', { sp: .8, ks: .85, cd: 2 }], ['Normal', { sp: 1, ks: 1, cd: 1 }], ['Difícil', { sp: 1.2, ks: 1.15, cd: .6 }]], ONE = { sp: 1, ks: 1, cd: 1 };
     let DF = DFS[1][1];
@@ -9577,7 +9596,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         const ddx = e.clientX - dragX;
         camA += ddx * .0052 * camSens * (1 + Math.min(.2, Math.abs(ddx) * .01));
         camHold = .3;
-    } dragX = e.clientX; camP = Math.max(-.09, Math.min(.3, camP - (e.clientY - dragY) * .004 * camSens * CFG2.iv)); dragY = e.clientY; });
+    } dragX = e.clientX; camP = Math.max(-.09, Math.min(CAM_ALTO, camP - (e.clientY - dragY) * .004 * camSens * CFG2.iv)); dragY = e.clientY; });
     const endD = e => { if (e.pointerId === dragId)
         dragId = null; };
     camEl.addEventListener('pointerup', endD);
@@ -9835,7 +9854,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         if (extra)
             nome.push('EXTRA');
         // chute fraco gira mais; ▲ segura a bola no ar, ▼ faz cair antes
-        return { rem: true, name: nome.join(' · '), p: p, power: v / TUNE.kick, lift: 1, sp: sx * (2 - .8 * p), dip: sy < 0 ? 7 * sy : 13 * sy, spread: extra ? .03 : 0 };
+        return { rem: true, name: nome.join(' · '), p: p, power: v / TUNE.kick, lift: 1, sp: sx * (1.3 - .5 * p), dip: sy < 0 ? 7 * sy : 13 * sy, spread: extra ? .03 : 0 };
     }
     function rmLanca(T, v) { // direção, velocidade horizontal e vertical para passar pela mira
         const dx = T.x - B.x, dz = T.z - B.z, d = Math.hypot(dx, dz) || 1, k = TUNE.air + .0032 * v;
@@ -10416,32 +10435,6 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
     const passLd = f => (EQ.p.includes('passe') ? 18 : 15) * (.55 + .45 * f) * 1.14 + 1.2;
     // bola alta: calcula impulso vertical e velocidade para a bola CAIR na distância l (a bola quica e rola um pouco depois)
     function hiFly(l) { const vy = Math.max(8, Math.min(17, 6.5 + l * .3)), t = 2 * vy / GRAV; return [vy, Math.min(44, l * .93 / (t * (1 - .065 * t)))]; }
-    let hiOn = false, aimLvl = 1;
-    // ===== MIRA: 3 níveis de altura do chute (0 baixo · 1 médio · 2 alto) =====
-    // O nível é definido pela inclinação vertical da mira (arrastar a câmera para baixo/cima, ou teclas K/I)
-        function setLvl(n) {
-        aimLvl = n;
-        hiOn = n === 2;
-        xh.dataset.lv = n;
-    }
-    function updLvl() {
-        let n = aimLvl;
-        if (n === 1) {
-            if (camP < -.05)
-                n = 0;
-            else if (camP > .22)
-                n = 2;
-        }
-        else if (n === 0) {
-            if (camP > -.02)
-                n = 1;
-        }
-        else if (camP < .18)
-            n = 1;
-        if (n !== aimLvl)
-            setLvl(n);
-    }
-    setLvl(1);
     function kick(power, lift, ps, K) {
         B.tg = null;
         power *= TUNE.kick;
@@ -10654,19 +10647,21 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
     function arr(el, v) { el.querySelectorAll('i').forEach(i => i.classList.remove('f')); if (Math.hypot(v[0], v[1]) > .45)
         el.querySelector('.' + (Math.abs(v[0]) > Math.abs(v[1]) ? (v[0] > 0 ? 'R' : 'L') : (v[1] > 0 ? 'D' : 'U'))).classList.add('f'); }
     // botão CHUTAR: segurar carrega; arrastar move a mira (o direcional dá o efeito)
+    const CHUTE_CAM = 1.6; // força do giro ao arrastar o Chutar (maior = gira mais)
     let shId = null, shx = 0, shy = 0, shLx = 0, shLy = 0;
     bS.addEventListener('pointerdown', e => { shId = e.pointerId; shx = shLx = e.clientX; shy = shLy = e.clientY; bS.classList.add('drag'); try {
         bS.setPointerCapture(e.pointerId);
     }
     catch (_) { typeof ngErr === 'function' && ngErr(_); } });
     bS.addEventListener('pointermove', e => { if (e.pointerId !== shId)
-        return; if (chg && chg.k === 'shoot' && !gkBox) {
-        const s = camSens * aimSn / .85;
+        return; { // arrastar o Chutar sempre gira a câmera
+        const s = camSens * aimSn / .85 * CHUTE_CAM;
         camA += (e.clientX - shLx) * .0055 * s;
-        camP = Math.max(-.09, Math.min(.3, camP - (e.clientY - shLy) * .0032 * s * CFG2.iv));
+        camP = Math.max(-.09, Math.min(CAM_ALTO, camP - (e.clientY - shLy) * .0032 * s * CFG2.iv));
     } shLx = e.clientX; shLy = e.clientY; const dx = e.clientX - shx, dy = e.clientY - shy, l = Math.max(1, Math.hypot(dx, dy) / 24); bS.style.transform = 'translate(' + (dx / l).toFixed(1) + 'px,' + (dy / l).toFixed(1) + 'px) scale(.96)'; });
     ['pointerup', 'pointercancel'].forEach(n => bS.addEventListener(n, e => { if (e.pointerId === shId) {
         shId = null;
+        camHold = Math.max(camHold, .5);
         bS.style.transform = '';
         bS.classList.remove('drag');
     } }));
@@ -10689,11 +10684,11 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
     } }));
     // toque: rasteiro no pé · segurar: em profundidade · arrastar ▲ (ou F/LB): alto · arrastar ◀ ▶: curva
     function passKind(sx, sz, t, lb) {
-        const alto = sz < -.45 || lb || (hiOn && sz < .45), curva = Math.abs(sx) > .55 ? Math.sign(sx) : 0;
+        const alto = sz < -.45 || lb, curva = Math.abs(sx) > .55 ? Math.sign(sx) : 0;
         if (alto)
-            return { name: curva ? 'PASSE ALTO COM CURVA' : 'PASSE ALTO', lift: 7, sp: curva * .6, pm: .95, dip: 0, spread: 0, hi: true };
+            return { name: curva ? 'PASSE ALTO COM CURVA' : 'PASSE ALTO', lift: 7, sp: curva * .4, pm: .95, dip: 0, spread: 0, hi: true };
         if (curva)
-            return { name: 'PASSE COM CURVA', lift: 3.5, sp: curva * .9, pm: 1, dip: 0, spread: 0 };
+            return { name: 'PASSE COM CURVA', lift: 3.5, sp: curva * .6, pm: 1, dip: 0, spread: 0 };
         if (t >= .45)
             return { name: 'PASSE EM PROFUNDIDADE', lift: .3, sp: 0, pm: 1.2, dip: 0, spread: 0, thru: true };
         return { name: 'PASSE RASTEIRO', lift: 0, sp: 0, pm: 1.15, dip: 0, spread: 0 };
@@ -10962,7 +10957,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         // câmera
         // câmera sempre nas costas do jogador (segue a direção do corpo; congela durante a mira de chute/passe)
         camHold = Math.max(0, camHold - dt);
-        if (!chg && !(cin > 0) && dragId === null && !PC.lock && !(camHold > 0) && !keys.KeyJ && !keys.KeyL && sp > .6) {
+        if (!chg && !(cin > 0) && dragId === null && shId === null && !(NET.hold && NET.hold.k === 'shoot') && !PC.lock && !(camHold > 0) && !keys.KeyJ && !keys.KeyL && sp > .6) {
             let da = Math.atan2(P.fz, P.fx) - camA;
             da = wrapA(da);
             const fr = Math.max(0, Math.cos(da * .5)), st = da * (1 - Math.exp(-5 * fr * fr * fr * dt)), mx = 3.2 * dt;
@@ -10977,12 +10972,11 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
             camHold = .7;
         }
         if (keys.KeyI)
-            camP = Math.min(.3, camP + .8 * dt);
+            camP = Math.min(CAM_ALTO, camP + .8 * dt);
         if (keys.KeyK)
             camP = Math.max(-.09, camP - .8 * dt);
-        if (dragId === null && !PC.lock && !keys.KeyI && !keys.KeyK && !chg)
+        if (dragId === null && shId === null && !PC.lock && !keys.KeyI && !keys.KeyK && !chg)
             camP *= Math.exp(-(rmVolta > 0 ? 2.5 : .5) * dt);
-        updLvl();
         cin -= dt;
         {
             const qs = 1 - Math.exp(-(dragId !== null ? 26 : 16) * dt);
@@ -12251,9 +12245,9 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         const h = NET.hold;
         if (NET.role !== 'guest' || !h || h.k !== 'shoot' || e.pointerId !== h.id)
             return;
-        const s = camSens * aimSn / .85;
+        const s = camSens * aimSn / .85 * CHUTE_CAM;
         camA += (e.clientX - h.x) * .0055 * s;
-        camP = Math.max(-.09, Math.min(.3, camP - (e.clientY - h.y) * .0032 * s * CFG2.iv));
+        camP = Math.max(-.09, Math.min(CAM_ALTO, camP - (e.clientY - h.y) * .0032 * s * CFG2.iv));
         h.x = e.clientX;
         h.y = e.clientY;
         camHold = .5;
@@ -12968,7 +12962,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
             return;
         const mx = Math.max(-150, Math.min(150, e.movementX || 0)), my = Math.max(-150, Math.min(150, e.movementY || 0));
         camA += mx * .0018 * camSens;
-        camP = Math.max(-.09, Math.min(.3, camP - my * .0018 * camSens * CFG2.iv));
+        camP = Math.max(-.09, Math.min(CAM_ALTO, camP - my * .0018 * camSens * CFG2.iv));
         camHold = .7;
     });
     document.addEventListener('mousedown', e => {
@@ -13015,7 +13009,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
             }
             if (Rs[0] || Rs[1]) {
                 camA += Rs[0] * 2.1 * dt * camSens;
-                camP = Math.max(-.09, Math.min(.3, camP - Rs[1] * 1.6 * dt * camSens * CFG2.iv));
+                camP = Math.max(-.09, Math.min(CAM_ALTO, camP - Rs[1] * 1.6 * dt * camSens * CFG2.iv));
                 camHold = .7;
             }
         }
