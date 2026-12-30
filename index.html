@@ -4062,8 +4062,10 @@ html body #menu #pg0 #hrr>.sec{font-size:13px}
 </style>
 <style>
 /* ===== BOTÃO DE CHUTE E MIRA ===== */
+#xh.rm.gol{border-color:#4dff7a}
 #drs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start;width:100%}
 #fls,#flx{display:flex;flex-direction:column;flex-wrap:nowrap;gap:8px}
+#drs .card,#fls .card{box-sizing:border-box;width:100%;min-width:0;margin:0;align-content:flex-start}
 #shoot{background:radial-gradient(circle closest-side,#ffb547 0,#ff6a1f 76%,rgba(0,0,0,.6) 78% 82%,transparent 84%),conic-gradient(var(--c,#fff) calc(var(--p,0)*360deg),rgba(255,255,255,.28) 0)!important;color:#fff;font-weight:900;text-transform:uppercase;text-shadow:0 1px 3px rgba(0,0,0,.7)}
 #xh.rm{width:28px;height:28px;margin:-14px 0 0 -14px;border-width:2px}
 #xh.rm::before{top:-7px;left:-7px;right:-7px;bottom:-7px;-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 4px),#000 calc(100% - 3.5px));mask:radial-gradient(farthest-side,transparent calc(100% - 4px),#000 calc(100% - 3.5px))}
@@ -7310,7 +7312,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         sp2El.style.opacity = spP > 0 ? .4 : 1;
     }
     const _cA = new THREE.Color(), _cY = new THREE.Color(0xffe14a), _cO = new THREE.Color(0xff6a1a);
-    let fullBz = false, aimTick = 0;
+    let fullBz = false, aimTick = 0, miraGol = false;
     // ===== BOTÃO DE CHUTE =====
     const shBtn = document.getElementById('shoot');
     let shHeld = false;
@@ -7347,11 +7349,17 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
                 shAim = true;
                 lineSet(PP, pvN, 0xff5a10);
             }
+            else if (aimOn && !(lobT > 0 || bombT > 0 || A.pw > 0)) {
+                Kk.T = rmMira();
+                const bonus = (B.y > .6 ? 1.1 : Math.hypot(B.vx, B.vz) > 6 ? 1.06 : 1) * (EQ.p.includes('chute') ? 1.15 : 1);
+                miraGol = rmPreve(Kk, Kk.power * bonus * TUNE.kick * (flowT > 0 ? 1.1 : 1), flowT > 0, 1);
+                shAim = true;
+            }
             else
-                shAim = false;
+                shAim = miraGol = false;
         }
         else {
-            shAim = false;
+            shAim = miraGol = false;
             aimTick = 0;
             if (ktEl.style.display !== 'none')
                 ktEl.style.display = 'none';
@@ -7400,12 +7408,13 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
             xh._on = false;
             return;
         }
+        xh.classList.toggle('gol', rm && chg.k === 'shoot' && miraGol);
         if (rm) { // anel = força · ponto = efeito (no chute) · no passe o anel vai para o alvo
             if (chg.k === 'pass')
                 xh.classList.remove('curva');
             const passe = chg.k === 'pass', p = Math.min(1, chg.t / (passe ? PASSE_T : RM.carga));
             xh.style.setProperty('--p', p.toFixed(3));
-            xh.style.setProperty('--c', passe ? passAim.c : p >= 1 ? '#ff5a1f' : p > .55 ? '#ffd23f' : '#fff');
+            xh.style.setProperty('--c', passe ? passAim.c : miraGol ? '#4dff7a' : p >= 1 ? '#ff5a1f' : p > .55 ? '#ffd23f' : '#fff');
             xh.classList.toggle('pw', !passe && (A.pw > 0 || bombT > 0));
             if (passe) {
                 C.updateMatrixWorld();
@@ -9866,6 +9875,90 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         }
         return { fx: dx / d, fz: dz / d, vh: vh, vy: vy };
     }
+    // compensa a curva: gira a saída para a bola terminar perto da mira
+    function rmGira(vx, vz, sp, T, vh) {
+        if (!sp) return [vx, vz];
+        const voo = Math.min(1.5, Math.hypot(T.x - B.x, T.z - B.z) / vh);
+        const meio = Math.max(-.9, Math.min(.9, sp * (1 - Math.exp(-.35 * voo)) / .35 / 2)), c = Math.cos(meio), sn = Math.sin(meio);
+        return [vx * c + vz * sn, vz * c - vx * sn];
+    }
+    function flAjuda(fx, fz) { // FLOW puxa um pouco o chute para o gol
+        const tz = Math.max(-2.4, Math.min(2.4, P.z)), tx = W - P.x, dz = tz - P.z, l = Math.hypot(tx, dz) || 1;
+        if ((fx * tx + fz * dz) / l <= .7 || tx <= 3) return [fx, fz];
+        fx = fx * .12 + tx / l * .88;
+        fz = fz * .12 + dz / l * .88;
+        const n = Math.hypot(fx, fz);
+        return [fx / n, fz / n];
+    }
+    // prévia do chute: simula a mesma física da bola. Devolve true se o trajeto entra no gol (sem contar goleiro e bloqueios)
+    const AP = new Float32Array(AIMN * 3);
+    function rmPreve(K, pw, ajuda, meuGol) {
+        const L = rmLanca(K.T, pw);
+        let fx = L.fx, fz = L.fz;
+        if (ajuda && L.vh >= 20 && !K.sp) [fx, fz] = flAjuda(fx, fz);
+        let [vx, vz] = rmGira(fx * L.vh, fz * L.vh, K.sp, K.T, L.vh), vy = L.vy, sp = K.sp, x = B.x, y = B.y, z = B.z, gol = false;
+        const q = Math.hypot(vx, vy, vz);
+        if (q > TUNE.vmax) { vx *= TUNE.vmax / q; vy *= TUNE.vmax / q; vz *= TUNE.vmax / q; }
+        const dt = 1 / 60, tr = [x, y, z];
+        for (let i = 0; i < 150; i++) {
+            vy -= GRAV * dt;
+            x += vx * dt; y += vy * dt; z += vz * dt;
+            if (y <= BR) {
+                y = BR;
+                if (vy < 0) {
+                    if (vy < -1) {
+                        vy = -vy * TUNE.bounce * (.72 + .28 * Math.min(1, -vy / 12));
+                        vx *= .88; vz *= .88;
+                    }
+                    else vy = 0;
+                }
+                const bs = Math.hypot(vx, vz);
+                if (bs > 0) {
+                    const k = Math.max(0, bs - (TUNE.fric + bs * TUNE.fricV) * dt) / bs;
+                    vx *= k; vz *= k;
+                }
+                const gx = -vz * sp * .5 * dt, gz = vx * sp * .5 * dt;
+                vx += gx; vz += gz;
+                sp *= Math.exp(-2 * dt);
+            }
+            else {
+                vy -= K.dip * dt;
+                const f = Math.exp(-(TUNE.air + .0032 * Math.hypot(vx, vz)) * dt);
+                vx *= f; vz *= f;
+                const ca = Math.cos(sp * dt), sa = Math.sin(sp * dt), nx = vx * ca - vz * sa;
+                vz = vx * sa + vz * ca; vx = nx;
+                sp *= Math.exp(-.35 * dt);
+            }
+            tr.push(x, y, z);
+            if (Math.abs(x) > W) {
+                gol = (meuGol < 0 ? x < 0 : x > 0) && Math.abs(z) < GW - BR && y < GH - BR;
+                break;
+            }
+            if (Math.abs(z) > H || Math.hypot(vx, vz) < 3) break;
+        }
+        const n = tr.length / 3 - 1;
+        for (let i = 0; i < AIMN; i++) {
+            const k = i / (AIMN - 1) * n, a = Math.floor(k), b = Math.min(n, a + 1), u = k - a;
+            for (let c = 0; c < 3; c++)
+                AP[i * 3 + c] = tr[a * 3 + c] + (tr[b * 3 + c] - tr[a * 3 + c]) * u;
+        }
+        lineSet(AP, AIMN, gol ? 0x4dff7a : K.sp ? 0xffd23f : 0xffffff);
+        return gol;
+    }
+    function xhChute(p, ex, ey, gol, forte) { // anel = força · ponto = efeito · verde = no rumo do gol
+        const [sx, sy] = rmEfeito(ex, ey);
+        xh.classList.add('rm');
+        xh.classList.remove('pass');
+        xh.classList.toggle('pw', forte);
+        xh.classList.toggle('gol', gol);
+        xh._on = false;
+        xh.style.left = xh.style.top = '';
+        xh.style.setProperty('--p', p.toFixed(3));
+        xh.style.setProperty('--c', gol ? '#4dff7a' : p >= 1 ? '#ff5a1f' : p > .55 ? '#ffd23f' : '#fff');
+        xh.style.setProperty('--ex', sx.toFixed(3));
+        xh.style.setProperty('--ey', sy.toFixed(3));
+        xh.classList.toggle('curva', !!(sx || sy));
+    }
     const knEl = document.getElementById('kn'), ktEl = document.getElementById('kt');
     let knTm = 0;
     function showKick(n) { if (NET.role === 'host' && n !== 'SEM BOLA' && NET.evq.length < 24)
@@ -10469,17 +10562,8 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
             lift = L.vy;
             rmVolta = 1.2;
         }
-        if (FL && power >= 20 && cur !== 'GK' && !(K && (K.sp || K.lift > 6 || K.sup))) {
-            const tz = Math.max(-2.4, Math.min(2.4, P.z)), tx = W - P.x, dz = tz - P.z, l = Math.hypot(tx, dz) || 1, cs = (fx * tx + fz * dz) / l;
-            if (cs > (FL ? .7 : .78) && tx > 3) {
-                const wa = FL ? .88 : .78;
-                fx = fx * (1 - wa) + tx / l * wa;
-                fz = fz * (1 - wa) + dz / l * wa;
-                const n = Math.hypot(fx, fz);
-                fx /= n;
-                fz /= n;
-            }
-        }
+        if (FL && power >= 20 && cur !== 'GK' && !(K && (K.sp || K.lift > 6 || K.sup)))
+            [fx, fz] = flAjuda(fx, fz);
         if (!FL && !ps && power >= 18 && cur !== 'GK' && !(K && (K.sp || K.sup || K.rem)) && P.x > W - 34) {
             const tz = Math.max(-GW + 1.2, Math.min(GW - 1.2, P.z * .6)), tx = W - P.x, dz = tz - P.z, l = Math.hypot(tx, dz) || 1, cs = (fx * tx + fz * dz) / l;
             if (cs > .94 && tx > 3) {
@@ -10578,12 +10662,8 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         if (FL)
             B.fl = 1.5;
         B.dip = K && K.dip ? K.dip : 0;
-        if (K && K.rem && B.sp) {
-            const voo = Math.min(1.5, Math.hypot(K.T.x - B.x, K.T.z - B.z) / power);
-            const meio = Math.max(-.9, Math.min(.9, B.sp * (1 - Math.exp(-B.sd * voo)) / B.sd / 2)), c = Math.cos(meio), s2 = Math.sin(meio), vx = B.vx;
-            B.vx = vx * c + B.vz * s2;
-            B.vz = B.vz * c - vx * s2;
-        }
+        if (K && K.rem)
+            [B.vx, B.vz] = rmGira(B.vx, B.vz, B.sp, K.T, power);
         if (K && K.sup)
             B.sup = 2.2;
         sfx(power > 22 ? 'kick' : 'pass');
@@ -11822,6 +11902,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         const spd = netMove(o, I, dt), live = resetT <= 0 && (!setP || setP.team === 1), bd = o.bd, fx = Math.cos(o.ry), fz = -Math.sin(o.ry);
         // 2º jogador: barra de FLOW própria (enche em 40 s, dura 12 s)
         if (o.fon > 0) { o.fon -= dt; o.x += o.vx * .18 * dt; o.z += o.vz * .18 * dt; } else o.fl2 = Math.min(1, (o.fl2 || 0) + dt / 40);
+        const adiar = []; // chute/passe que chegou um pouco antes da bola estar ao alcance
         while (NET.rq.length) {
             const a = NET.rq.shift(), turbo = o.fon > 0 ? 1.35 : 1;
             if (a.k === 'flow') { if (o.fl2 >= 1) { o.fl2 = 0; o.fon = 12; showKick('FLOW DO 2º JOGADOR'); sfx('goal'); } else showKick('FLOW 2º: ' + Math.round((o.fl2 || 0) * 100) + '%'); continue; }
@@ -11862,13 +11943,32 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
                 }
                 continue;
             }
-            if (!live || o.cd > 0 || bd > 1.9 || B.y > 1.5)
+            if (!live || o.cd > 0 || distB(o) > 1.9 || B.y > 1.5) {
+                if (performance.now() - a.at < 250)
+                    adiar.push(a);
                 continue;
+            }
             const p = Math.max(0, Math.min(1, +a.p || 0)), ax = +a.ax || fx, az = +a.az || fz, al = Math.hypot(ax, az) || 1, dx = ax / al, dz = az / al;
             touch(1, o);
             if (NET.lb && NET.lb.o === o) NET.lb = null;
             marcaChute(o, a.k);
-            if (a.k === 'shoot') {
+            if (a.k === 'shoot' && Number.isFinite(a.tx) && Number.isFinite(a.ty) && Number.isFinite(a.tz)) {
+                // mesma física do chute do anfitrião; os valores do convidado são limitados aqui
+                const cl = (v, m, M) => Math.max(m, Math.min(M, +v || 0));
+                const K = rmChute(p * RM.carga, cl(a.ex, -1, 1), cl(a.ey, -1, 1), false);
+                K.T = { x: cl(a.tx, -W, W), y: cl(a.ty, BR, 20), z: cl(a.tz, -H - 20, H + 20) };
+                const L = rmLanca(K.T, K.power * TUNE.kick * (o.fon > 0 ? 1.1 : 1));
+                [B.vx, B.vz] = rmGira(L.fx * L.vh, L.fz * L.vh, K.sp, K.T, L.vh);
+                B.vy = L.vy;
+                B.sp = K.sp; B.sd = .35; B.rm = 0; B.dip = K.dip; B.hot = 0; B.hi = false; B.tg = null;
+                o.ry = Math.atan2(-L.fz, L.fx);
+                o.cd = .5;
+                o.m.userData.kk = .4;
+                o.m.userData.kkp = 0;
+                sfx('kick');
+                showKick(K.name);
+            }
+            else if (a.k === 'shoot') { // convidado com versão antiga
                 const pw = (9 + 15 * p) * turbo;
                 B.vx = dx * pw;
                 B.vz = dz * pw;
@@ -11908,6 +12008,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
                 sfx('pass');
             }
         }
+        NET.rq.push(...adiar);
         // condução: a bola colada no pé enquanto ele corre; contato simples quando parado
         {
             const agora = performance.now(), dist = distB(o), rv = Math.hypot(B.vx - o.vx, B.vz - o.vz);
@@ -11965,7 +12066,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         bots.forEach(o => { const u = o.m.userData, r = [o.team + o.role, nq(o.x), nq(o.z), nq(o.ry || 0), nq(o.vx), nq(o.vz), o.out > 0 ? 1 : 0]; for (const k of NET_UD)
             r.push(NET_T[k] ? (u[k] > 0 ? nq(u[k]) : 0) : (u[k] | 0)); r.push(u.nax || 0); ent.push(r); });
         const rb = NET.rb;
-        netSend({ t: 's', pt: [P.pt || 0, (rb && rb.pt) || 0, rb && rb.aviso && performance.now() - rb.aviso[1] < 1800 ? rb.aviso[0] : ''], n: ++NET.seq, ts: performance.now(), tl: nq(tl), sc: sc.slice(), g: nq(Math.max(0, gateT)), w: botWait > 0 ? 1 : 0, rs: NET.rs, B: [nq(B.x), nq(B.y), nq(B.z), nq(B.vx), nq(B.vy), nq(B.vz)], a: ent, st: rb ? [Math.round(rb.st), rb.exh ? 1 : 0] : [100, 0], e: NET.evq.splice(0) });
+        netSend({ t: 's', pt: [P.pt || 0, (rb && rb.pt) || 0, rb && rb.aviso && performance.now() - rb.aviso[1] < 1800 ? rb.aviso[0] : ''], n: ++NET.seq, ts: performance.now(), tl: nq(tl), sc: sc.slice(), g: nq(Math.max(0, gateT)), w: botWait > 0 ? 1 : 0, rs: NET.rs, B: [nq(B.x), nq(B.y), nq(B.z), nq(B.vx), nq(B.vy), nq(B.vz)], a: ent, st: rb ? [Math.round(rb.st), rb.exh ? 1 : 0, rb.fon > 0 ? 1 : 0] : [100, 0], e: NET.evq.splice(0) });
     }
     // ---------- CONVIDADO ----------
     function netGotSnap(d) {
@@ -12075,6 +12176,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
             ix += 1;
         if (keys.KeyA || keys.ArrowLeft)
             ix -= 1;
+        const efx = ix, efz = iz; // enquanto carrega o chute, o direcional dá o efeito
         if (gateT > 0 || (NET.last && NET.last.w) || (NET.hold && NET.hold.k === 'shoot'))
             ix = iz = 0;
         const m = Math.min(1, Math.hypot(ix, iz)), cf = [Math.cos(camA), Math.sin(camA)], dx = cf[0] * -iz - cf[1] * ix, dz = cf[1] * -iz + cf[0] * ix, dl = Math.hypot(dx, dz) || 1;
@@ -12203,11 +12305,25 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         }
         visTail(dt);
         // barra de força do chute/passe (depois do visTail, que esconde a barra quando não há carga local)
-        if (NET.hold && NET.hold.k !== 'tackle') {
+        const h = NET.hold;
+        if (h && h.k !== 'tackle' && !(aimOn && h.k === 'shoot')) {
             pwb.style.display = 'block';
-            pwf.style.width = Math.min(100, (now - NET.hold.t) / 9) + '%';
+            pwf.style.width = Math.min(100, (now - h.t) / (h.k === 'shoot' ? RM.carga * 10 : 9)) + '%';
         }
         camFollow(dt, spd, wantSpr);
+        if (h && h.k === 'shoot') {
+            const lim = v => Math.max(-1, Math.min(1, v)), dx = lim(efx) - h.ex, dy = lim(efz) - h.ey, passo = Math.min(1, 2.8 * dt / (Math.hypot(dx, dy) || 1));
+            h.ex += dx * passo;
+            h.ey += dy * passo;
+            if (aimOn) {
+                const p = Math.min(1, (now - h.t) / 1000 / RM.carga), K = rmChute(p * RM.carga, h.ex, h.ey, false), fl = !!(last && last.st[2]);
+                K.T = rmMira();
+                const gol = rmPreve(K, K.power * TUNE.kick * (fl ? 1.1 : 1), false, -1);
+                aimG.visible = true;
+                xh.style.display = 'block';
+                xhChute(p, h.ex, h.ey, gol, false);
+            }
+        }
     }
     function netGuestEnd(d) {
         if (NET.role !== 'guest' || !on)
@@ -12220,27 +12336,43 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         hud();
     }
     // botões do convidado: Chutar / Passe (segurar = força) e Carrinho
+    function netSolta(h) {
+        const I = NET.I || { ax: -1, az: 0 }, ms = performance.now() - h.t;
+        const m = { t: 'a', k: h.k, p: nq(Math.min(1, h.k === 'shoot' ? ms / 1000 / RM.carga : ms / 900)), ax: nq(I.ax), az: nq(I.az) };
+        if (h.k === 'shoot') {
+            const T = rmMira();
+            m.tx = nq(T.x); m.ty = nq(T.y); m.tz = nq(T.z);
+            m.ex = nq(h.ex); m.ey = nq(h.ey);
+            camHold = .5;
+        }
+        netSend(m);
+    }
     function netBtn(e) {
-        if (NET.role !== 'guest' || !e.target || !e.target.closest)
+        if (NET.role !== 'guest')
             return;
-        const el = e.target.closest('#shoot,#pass,#tk');
+        const h = NET.hold;
+        if (e.type !== 'pointerdown') { // solta pelo dedo que apertou; toque cancelado não chuta
+            if (!h || h.id === undefined || e.pointerId !== h.id)
+                return;
+            e.stopImmediatePropagation();
+            if (e.type === 'pointerup')
+                netSolta(h);
+            NET.hold = null;
+            pwb.style.display = 'none';
+            return;
+        }
+        const el = e.target && e.target.closest && e.target.closest('#shoot,#pass,#tk');
         if (!el)
             return;
         e.stopImmediatePropagation();
-        const k = el.id === 'shoot' ? 'shoot' : el.id === 'pass' ? 'pass' : 'tackle', I = NET.I || { ax: -1, az: 0 };
-        if (e.type === 'pointerdown') {
-            if (k === 'tackle')
-                netSend({ t: 'a', k: k });
-            else if (!NET.hold)
-                NET.hold = { k: k, t: performance.now(), id: e.pointerId, x: e.clientX, y: e.clientY };
-        }
-        else if (NET.hold && NET.hold.k === k) {
-            netSend({ t: 'a', k: k, p: nq(Math.min(1, (performance.now() - NET.hold.t) / 900)), ax: nq(I.ax), az: nq(I.az) });
-            NET.hold = null;
-            pwb.style.display = 'none';
-        }
+        const k = el.id === 'shoot' ? 'shoot' : el.id === 'pass' ? 'pass' : 'tackle';
+        if (k === 'tackle')
+            netSend({ t: 'a', k: k });
+        else if (!h)
+            NET.hold = { k: k, t: performance.now(), id: e.pointerId, x: e.clientX, y: e.clientY, ex: 0, ey: 0 };
     }
-    ['pointerdown', 'pointerup', 'pointercancel', 'pointerleave'].forEach(n => window.addEventListener(n, netBtn, true));
+    ['pointerdown', 'pointerup', 'pointercancel'].forEach(n => window.addEventListener(n, netBtn, true));
+    document.addEventListener('visibilitychange', () => { if (document.hidden) NET.hold = null; });
     window.addEventListener('pointermove', e => {
         const h = NET.hold;
         if (NET.role !== 'guest' || !h || h.k !== 'shoot' || e.pointerId !== h.id)
@@ -12259,11 +12391,10 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         return; if (k === 'tackle')
         netSend({ t: 'a', k: k });
     else if (!NET.hold)
-        NET.hold = { k: k, t: performance.now() }; }, true);
+        NET.hold = { k: k, t: performance.now(), ex: 0, ey: 0 }; }, true);
     window.addEventListener('keyup', e => { if (NET.role !== 'guest')
         return; const k = NET_KEYS[e.code]; if (k && k !== 'tackle' && NET.hold && NET.hold.k === k) {
-        const I = NET.I || { ax: -1, az: 0 };
-        netSend({ t: 'a', k: k, p: nq(Math.min(1, (performance.now() - NET.hold.t) / 900)), ax: nq(I.ax), az: nq(I.az) });
+        netSolta(NET.hold);
         NET.hold = null;
         pwb.style.display = 'none';
     } }, true);
@@ -12281,7 +12412,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
             }
             else if (d.t === 'a') {
                 if (NET.role === 'host' && NET.rq.length < 4 && (d.k === 'shoot' || d.k === 'pass' || d.k === 'tackle' || d.k === 'poke' || d.k === 'jump' || d.k === 'drib' || d.k === 'flow'))
-                    NET.rq.push(d);
+                    NET.rq.push(Object.assign(d, { at: performance.now() }));
             }
             else if (d.t === 'bye' && NET.role && on)
                 netClosed();
@@ -12511,7 +12642,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
                 if (!(NET.role && on)) return;
                 const ms = Math.max(0, Math.round(performance.now() - d.p)), e = NET.pe || (NET.pe = document.body.appendChild(document.createElement('div')));
                 e.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:4px;z-index:60;pointer-events:none;font:700 11px sans-serif;text-shadow:0 1px 2px #000;color:' + (ms < 100 ? '#6dff8a' : ms < 200 ? '#ffd75a' : '#ff6b5e');
-                e.textContent = 'PING ' + ms + ' ms';
+                e.textContent = 'PING ' + ms + ' ms' + (c.direct === true ? ' · direto' : c.direct === false ? ' · via servidor' : '');
                 return;
             }
             if (!d || d.t !== 'hb')
@@ -12546,18 +12677,73 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
         }
         const inGame = () => !!(NET.role && on);
         const opt = NET.mm ? {} : { pw: npw.value.trim(), pub: npub.checked, n: myNm() };
-        const H = {}, w = { open: false, get dataChannel() { return { bufferedAmount: ws.bufferedAmount || 0 }; }, send(o) { try {
-                if (ws.readyState === 1)
-                    ws.send(JSON.stringify({ t: 'm', d: o }));
+        // ligação direta (WebRTC): o servidor só apresenta os aparelhos; se a direta falhar, tudo segue pelo servidor
+        let pc = null, rel = null, fast = null, vivo = 0, fila = Promise.resolve();
+        const erro = e => { typeof ngErr === 'function' && ngErr(e); };
+        const rtcOff = () => { const p = pc; pc = rel = fast = null; if (p) try { p.close(); } catch (e) { erro(e); } };
+        const direto = () => !!(rel && rel.readyState === 'open' && fast && fast.readyState === 'open' && performance.now() - vivo < 2000);
+        const viaServ = o => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'm', d: o })); };
+        const H = {}, w = { open: false, get direct() { return direto(); }, get dataChannel() { return { bufferedAmount: (direto() ? fast.bufferedAmount : ws.bufferedAmount) || 0 }; }, send(o) { try {
+                if (o.t === 'hb' && fast && fast.readyState === 'open')
+                    fast.send('{"t":"k"}'); // mantém a direta viva (e a recupera depois de um engasgo)
+                if (!direto())
+                    return viaServ(o);
+                const solto = o.t === 'i' || o.t === 'hb' || o.t === 'po' || (o.t === 's' && !(o.e && o.e.length));
+                (solto ? fast : rel).send(JSON.stringify(o));
             }
-            catch (e) { typeof ngErr === 'function' && ngErr(e); } }, close() { try {
+            catch (e) { erro(e); } }, close() { try {
+                rtcOff();
                 ws.close();
             }
-            catch (e) { typeof ngErr === 'function' && ngErr(e); } }, on(ev, fn) { H[ev] = fn; } };
+            catch (e) { erro(e); } }, on(ev, fn) { H[ev] = fn; } };
+        const canal = c => {
+            c.onopen = () => { vivo = performance.now(); };
+            c.onmessage = ev => {
+                if (c !== rel && c !== fast)
+                    return;
+                vivo = performance.now();
+                let d;
+                try { d = JSON.parse(ev.data); }
+                catch (e) { return; }
+                if (d && d.t !== 'k' && H.data)
+                    H.data(d);
+            };
+        };
+        const novoPc = () => {
+            rtcOff();
+            const p = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] });
+            p.onicecandidate = e => { if (e.candidate && p === pc) viaServ({ t: 'rtc', c: e.candidate.toJSON() }); };
+            return pc = p;
+        };
+        const sinal = async x => {
+            if (!window.RTCPeerConnection)
+                return;
+            if (x.sdp && x.sdp.type === 'offer' && role !== 'host') {
+                const p = novoPc();
+                p.ondatachannel = e => { if (e.channel.label === 'rel') rel = e.channel; else fast = e.channel; canal(e.channel); };
+                await p.setRemoteDescription(x.sdp);
+                await p.setLocalDescription(await p.createAnswer());
+                viaServ({ t: 'rtc', sdp: p.localDescription });
+            }
+            else if (x.sdp && x.sdp.type === 'answer' && role === 'host' && pc)
+                await pc.setRemoteDescription(x.sdp);
+            else if (x.c && pc)
+                await pc.addIceCandidate(x.c);
+        };
+        const oferecer = async () => {
+            if (!window.RTCPeerConnection)
+                return;
+            const p = novoPc();
+            canal(rel = p.createDataChannel('rel'));
+            canal(fast = p.createDataChannel('fast', { ordered: false, maxRetransmits: 0 }));
+            await p.setLocalDescription(await p.createOffer());
+            viaServ({ t: 'rtc', sdp: p.localDescription });
+        };
         NET.lobby = role === 'host' ? 'host' : 'guest';
         NET.conn = null;
         NET.peer = { destroy() { try {
                 ws.onclose = ws.onmessage = null;
+                rtcOff();
                 ws.close();
             }
             catch (e) { typeof ngErr === 'function' && ngErr(e); } } };
@@ -12567,7 +12753,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
             netReset();
             nStat('O servidor não respondeu. Servidores gratuitos podem demorar cerca de 1 minuto para acordar; tente de novo.', 'fbad');
         } }, 60000);
-        const pair = () => { w.open = true; NET.conn = w; netBind(w); };
+        const pair = () => { w.open = true; NET.conn = w; netBind(w); if (role === 'host') oferecer().catch(erro); };
         const wire = s => {
         s.onopen = () => s.send(JSON.stringify({ t: role, c: code, id: NET.cid || (NET.cid = savedId()), ...opt }));
         s.onmessage = ev => {
@@ -12583,7 +12769,9 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
             if (!m || typeof m !== 'object' || !NET.peer)
                 return;
             if (m.t === 'm') {
-                if (H.data)
+                if (m.d && m.d.t === 'rtc')
+                    fila = fila.then(() => sinal(m.d)).catch(erro);
+                else if (H.data)
                     H.data(m.d);
             }
             else if (m.t === 'ok') {
@@ -12598,6 +12786,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
                 pair();
             else if (m.t === 'left') {
                 w.open = false;
+                rtcOff();
                 if (H.close)
                     H.close();
             }
@@ -12613,7 +12802,7 @@ function sample(m,t){let i=0;while(i<m.length-2&&t>m[i+1][0])i++;
             }
         };
         s.onclose = () => { if (!NET.peer || s !== ws)
-            return; w.open = false; if (H.close)
+            return; w.open = false; rtcOff(); if (H.close)
             H.close();
         else {
             netReset();
